@@ -10,6 +10,7 @@ import '../../design/components/empty_state.dart';
 import '../../design/components/responsive_body.dart';
 import '../../design/components/section_header.dart';
 import '../../design/tokens.dart';
+import '../../format.dart';
 import '../../l10n.dart';
 import '../../platform/channel.dart';
 import '../../rust/api.dart';
@@ -485,14 +486,15 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
                       ),
               ),
             ] else ...<Widget>[
-              const SizedBox(height: Tokens.s12),
               if (_formA) _formACard(context, s) else _formBCard(context, s),
               if (slice != null) ...<Widget>[
                 if (_showVersionCard(slice)) ...<Widget>[
-                  const SizedBox(height: Tokens.s12),
+                  SectionHeader(
+                    s.autoRulesVersionSectionTitle,
+                    key: const ValueKey<String>('auto_detail_version_header'),
+                  ),
                   _versionCard(context, s, slice),
                 ],
-                const SizedBox(height: Tokens.s12),
                 _scenesSection(context, s, slice),
               ],
             ],
@@ -553,6 +555,7 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
       key: const ValueKey<String>('auto_detail_header'),
       padding: const EdgeInsets.all(Tokens.s16),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: <Widget>[
           Icon(
             _group.builtinApp
@@ -598,12 +601,288 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     );
   }
 
+  bool get _canOpenSubscription =>
+      !widget.fromSubDetail && widget.onOpenSubscriptionDetail != null;
+
+  String _sourceMetaLine(AggregatedRuleSource source, RstarStrings s) {
+    final scenes = source.ruleApp.scenes;
+    final enabled = scenes.where((RuleSceneDto scene) => scene.enabled).length;
+    return <String>[
+      s.autoRulesSourceVersion(source.entry.version),
+      s.autoRulesSceneSummary(scenes.length, enabled),
+      s.autoRulesSourceUpdatedAt(
+        formatSubscriptionTimestamp(source.entry.updatedAtMs),
+      ),
+    ].join(' · ');
+  }
+
+  Widget _capsule(
+    BuildContext context,
+    String text, {
+    Key? key,
+    required Color background,
+    required Color foreground,
+  }) {
+    final theme = Theme.of(context);
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: Tokens.s8, vertical: 2),
+      decoration: BoxDecoration(color: background, borderRadius: Tokens.br8),
+      child: Text(
+        text,
+        style: theme.textTheme.labelSmall?.copyWith(color: foreground),
+      ),
+    );
+  }
+
+  Widget _officialTag(BuildContext context, RstarStrings s, {Key? key}) {
+    final scheme = Theme.of(context).colorScheme;
+    return _capsule(
+      context,
+      s.autoSubOfficialTag,
+      key: key,
+      background: scheme.primaryContainer,
+      foreground: scheme.onPrimaryContainer,
+    );
+  }
+
+  Widget _thirdPartyTag(BuildContext context, RstarStrings s, {Key? key}) {
+    final theme = Theme.of(context);
+    return _capsule(
+      context,
+      s.autoRulesSourceThirdPartyTag,
+      key: key,
+      background: Tokens.fillOf(context),
+      foreground: theme.colorScheme.onSurfaceVariant,
+    );
+  }
+
+  Widget _versionStatusTag(
+    BuildContext context,
+    AggregatedRuleSource source,
+    RstarStrings s, {
+    Key? key,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final Color background;
+    final Color foreground;
+    if (source.installedVersionAvailable == true) {
+      background = scheme.secondaryContainer;
+      foreground = scheme.onSecondaryContainer;
+    } else if (source.installedVersionAvailable == false) {
+      background = scheme.errorContainer;
+      foreground = scheme.onErrorContainer;
+    } else {
+      background = Tokens.fillOf(context);
+      foreground = scheme.onSurfaceVariant;
+    }
+    return _capsule(
+      context,
+      _versionStatusText(source, s),
+      key: key,
+      background: background,
+      foreground: foreground,
+    );
+  }
+
+  Widget _optionRow({
+    required BuildContext context,
+    required Key rowKey,
+    required bool selected,
+    required bool enabled,
+    required VoidCallback? onTap,
+    required Widget content,
+    Widget? trailing,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final background = selected
+        ? scheme.primary.withValues(alpha: Tokens.alphaSoft)
+        : Tokens.transparent;
+    final radioColor = enabled
+        ? (selected ? scheme.primary : scheme.onSurfaceVariant)
+        : scheme.onSurfaceVariant.withValues(alpha: 0.5);
+    return Material(
+      type: MaterialType.transparency,
+      child: Ink(
+        decoration: BoxDecoration(color: background, borderRadius: Tokens.br8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            Expanded(
+              child: InkWell(
+                key: rowKey,
+                borderRadius: Tokens.br8,
+                onTap: enabled ? onTap : null,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: Tokens.touchTarget,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Tokens.s8,
+                      vertical: Tokens.s8,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        Icon(
+                          selected
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked,
+                          size: Tokens.iconMd,
+                          color: radioColor,
+                        ),
+                        const SizedBox(width: Tokens.s8),
+                        Expanded(child: content),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (trailing != null)
+              Padding(
+                padding: const EdgeInsets.only(right: Tokens.s4),
+                child: trailing,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sourceOptionRow(
+    BuildContext context,
+    RstarStrings s,
+    AggregatedRuleSource source, {
+    required Key rowKey,
+    required bool selected,
+    required bool enabled,
+    required VoidCallback? onTap,
+    bool showOpen = false,
+    Key? openKey,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final canOpen = showOpen && _canOpenSubscription;
+    final trailing = canOpen
+        ? IconButton(
+            key: openKey,
+            tooltip: s.autoRulesViewSubscription,
+            icon: const Icon(Icons.open_in_new, size: Tokens.iconMd),
+            onPressed: () =>
+                unawaited(widget.onOpenSubscriptionDetail!(source.entry)),
+          )
+        : null;
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Wrap(
+          spacing: Tokens.s8,
+          runSpacing: Tokens.s4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Text(
+              source.entry.displayName,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: enabled ? scheme.onSurface : scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            if (_isOfficialSource(source))
+              _officialTag(
+                context,
+                s,
+                key: ValueKey<String>(
+                  'auto_detail_official_tag_${source.packId}',
+                ),
+              )
+            else
+              _thirdPartyTag(
+                context,
+                s,
+                key: ValueKey<String>(
+                  'auto_detail_third_party_tag_${source.packId}',
+                ),
+              ),
+            _versionStatusTag(
+              context,
+              source,
+              s,
+              key: ValueKey<String>(
+                'auto_detail_source_status_${source.packId}',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          _sourceMetaLine(source, s),
+          key: ValueKey<String>('auto_detail_source_meta_${source.packId}'),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: enabled
+                ? scheme.onSurfaceVariant
+                : scheme.onSurfaceVariant.withValues(alpha: 0.7),
+          ),
+        ),
+      ],
+    );
+    return _optionRow(
+      context: context,
+      rowKey: rowKey,
+      selected: selected,
+      enabled: enabled,
+      onTap: onTap,
+      content: content,
+      trailing: trailing,
+    );
+  }
+
+  Widget _autoOptionRow(
+    BuildContext context,
+    RstarStrings s, {
+    required bool selected,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return _optionRow(
+      context: context,
+      rowKey: const ValueKey<String>('auto_detail_source_auto'),
+      selected: selected,
+      enabled: enabled,
+      onTap: onTap,
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            s.autoRulesSourceAuto,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: enabled ? scheme.onSurface : scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            s.autoRulesPriorityFallbackNote,
+            key: const ValueKey<String>('auto_detail_priority_fallback_note'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _formACard(BuildContext context, RstarStrings s) {
     if (_active.isEmpty) return const SizedBox.shrink();
-    final card = _active.length == 1
+    return _active.length == 1
         ? _singleSourceCard(context, s, _active.single)
         : _multiSourceCard(context, s);
-    return card;
   }
 
   Widget _singleSourceCard(
@@ -613,73 +892,66 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
   ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final sceneText = !appHasActiveRules(source.ruleApp)
-        ? s.autoRulesAllScenesDisabled(source.entry.displayName)
-        : s.autoRulesSceneSummary(
-            source.ruleApp.scenes.length,
-            source.ruleApp.scenes
-                .where((RuleSceneDto scene) => scene.enabled)
-                .length,
-          );
-    final canOpen =
-        !widget.fromSubDetail && widget.onOpenSubscriptionDetail != null;
     final fallbackText = _formAFallbackText(s);
-    return AppCard(
-      key: const ValueKey<String>('auto_detail_source_card'),
-      padding: const EdgeInsets.all(Tokens.s16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
+    final canOpen = _canOpenSubscription;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SectionHeader(
+          s.autoRulesSourceTitle,
+          key: const ValueKey<String>('auto_detail_source_header'),
+          trailing: canOpen
+              ? TextButton(
+                  key: ValueKey<String>(
+                    'auto_detail_open_sub_${source.packId}',
+                  ),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Tokens.s8,
+                      vertical: Tokens.s4,
+                    ),
+                  ),
+                  onPressed: () =>
+                      unawaited(widget.onOpenSubscriptionDetail!(source.entry)),
+                  child: Text('${s.autoRulesViewSubscription} ›'),
+                )
+              : null,
+        ),
+        AppCard(
+          key: const ValueKey<String>('auto_detail_source_card'),
+          padding: const EdgeInsets.all(Tokens.s12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Expanded(
-                child: Text(
-                  source.entry.displayName,
-                  style: theme.textTheme.titleMedium,
-                ),
+              _sourceOptionRow(
+                context,
+                s,
+                source,
+                rowKey: ValueKey<String>('auto_detail_source_${source.packId}'),
+                selected: true,
+                enabled: true,
+                onTap: null,
               ),
-              if (_isOfficialSource(source)) _officialTag(context, s),
+              if (fallbackText != null) ...<Widget>[
+                const SizedBox(height: Tokens.s4),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                  child: Text(
+                    fallbackText,
+                    key: const ValueKey<String>(
+                      'auto_detail_source_fallback_note',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.error,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: Tokens.s8),
-          Text(
-            <String>[
-              s.autoRulesSourceVersion(source.entry.version),
-              sceneText,
-            ].join(' · '),
-            style: theme.textTheme.bodyMedium,
-          ),
-          const SizedBox(height: Tokens.s4),
-          Text(
-            _versionStatusText(source, s),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: source.versionUsable
-                  ? scheme.onSurfaceVariant
-                  : scheme.error,
-            ),
-          ),
-          if (fallbackText != null) ...<Widget>[
-            const SizedBox(height: Tokens.s4),
-            Text(
-              fallbackText,
-              key: const ValueKey<String>('auto_detail_source_fallback_note'),
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
-            ),
-          ],
-          if (canOpen) ...<Widget>[
-            const SizedBox(height: Tokens.s8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: OutlinedButton(
-                key: ValueKey<String>('auto_detail_open_sub_${source.packId}'),
-                onPressed: () =>
-                    unawaited(widget.onOpenSubscriptionDetail!(source.entry)),
-                child: Text(s.autoRulesViewSubscription),
-              ),
-            ),
-          ],
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -692,113 +964,84 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
         _usable.any(
           (AggregatedRuleSource source) => source.packId == preferred,
         );
+    final autoSelected = preferred == null || !preferredUsable;
     final fallbackText = _formAFallbackText(s);
-    return AppCard(
-      key: const ValueKey<String>('auto_detail_source_card'),
-      padding: const EdgeInsets.all(Tokens.s16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(s.autoRulesSourceTitle, style: theme.textTheme.titleMedium),
-          const SizedBox(height: Tokens.s4),
-          Text(
-            s.autoRulesSourceSubtitle,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          if (_sourcePrefs.warnings.isNotEmpty) ...<Widget>[
-            const SizedBox(height: Tokens.s8),
-            Text(
-              s.autoRulesSourceWarning,
-              key: const ValueKey<String>('auto_rules_source_warning'),
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
-            ),
-          ],
-          if (fallbackText != null) ...<Widget>[
-            const SizedBox(height: Tokens.s8),
-            Text(
-              fallbackText,
-              key: const ValueKey<String>('auto_detail_source_fallback_note'),
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
-            ),
-          ],
-          if (_usable.length >= 2) ...<Widget>[
-            const SizedBox(height: Tokens.s8),
-            Text(
-              s.autoRulesPriorityFallbackNote,
-              key: const ValueKey<String>('auto_detail_priority_fallback_note'),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SectionHeader(
+          s.autoRulesSourceTitle,
+          key: const ValueKey<String>('auto_detail_source_header'),
+        ),
+        AppCard(
+          key: const ValueKey<String>('auto_detail_source_card'),
+          padding: const EdgeInsets.all(Tokens.s12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              if (_sourcePrefs.warnings.isNotEmpty) ...<Widget>[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                  child: Text(
+                    s.autoRulesSourceWarning,
+                    key: const ValueKey<String>('auto_rules_source_warning'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.error,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: Tokens.s4),
+              ],
+              if (fallbackText != null) ...<Widget>[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                  child: Text(
+                    fallbackText,
+                    key: const ValueKey<String>(
+                      'auto_detail_source_fallback_note',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.error,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: Tokens.s4),
+              ],
+              _autoOptionRow(
+                context,
+                s,
+                selected: autoSelected,
+                enabled: !_sourceBusy,
+                onTap: () => unawaited(_selectSourceForAllSlots(null)),
               ),
-            ),
-          ],
-          const SizedBox(height: Tokens.s8),
-          _buildSourceOption(
-            context,
-            key: const ValueKey<String>('auto_detail_source_auto'),
-            title: s.autoRulesSourceAuto,
-            subtitle: s.autoRulesSourceAutoHint,
-            selected: preferred == null || !preferredUsable,
-            enabled: !_sourceBusy,
-            official: false,
-            onTap: _sourceBusy
-                ? null
-                : () => unawaited(_selectSourceForAllSlots(null)),
+              for (final source in _active) ...<Widget>[
+                const SizedBox(height: Tokens.s4),
+                _sourceOptionRow(
+                  context,
+                  s,
+                  source,
+                  rowKey: ValueKey<String>(
+                    'auto_detail_source_${source.packId}',
+                  ),
+                  selected: preferred == source.packId && source.versionUsable,
+                  enabled: !_sourceBusy && source.versionUsable,
+                  onTap: () =>
+                      unawaited(_selectSourceForAllSlots(source.packId)),
+                  showOpen: true,
+                  openKey: ValueKey<String>(
+                    'auto_detail_open_sub_${source.packId}',
+                  ),
+                ),
+              ],
+            ],
           ),
-          for (final source in _active)
-            _buildSourceOption(
-              context,
-              key: ValueKey<String>('auto_detail_source_${source.packId}'),
-              title: source.entry.displayName,
-              subtitle: _sourceSubtitle(source, s),
-              selected: preferred == source.packId && source.versionUsable,
-              enabled: !_sourceBusy && source.versionUsable,
-              official: _isOfficialSource(source),
-              onTap: !_sourceBusy && source.versionUsable
-                  ? () => unawaited(_selectSourceForAllSlots(source.packId))
-                  : null,
-            ),
-        ],
-      ),
+        ),
+      ],
     );
-  }
-
-  String _sourceSubtitle(AggregatedRuleSource source, RstarStrings s) {
-    final sceneText = !appHasActiveRules(source.ruleApp)
-        ? s.autoRulesAllScenesDisabled(source.entry.displayName)
-        : s.autoRulesSceneSummary(
-            source.ruleApp.scenes.length,
-            source.ruleApp.scenes
-                .where((RuleSceneDto scene) => scene.enabled)
-                .length,
-          );
-    return <String>[
-      s.autoRulesSourceVersion(source.entry.version),
-      sceneText,
-      _versionStatusText(source, s),
-    ].join(' · ');
   }
 
   bool _isOfficialSource(AggregatedRuleSource source) =>
       source.packId == kOfficialPackId;
-
-  Widget _officialTag(BuildContext context, RstarStrings s) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: Tokens.s8, vertical: 2),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.secondaryContainer,
-        borderRadius: Tokens.br8,
-      ),
-      child: Text(
-        s.rulesOfficialCardTitle,
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: theme.colorScheme.onSecondaryContainer,
-        ),
-      ),
-    );
-  }
 
   Widget _formBCard(BuildContext context, RstarStrings s) {
     final theme = Theme.of(context);
@@ -818,91 +1061,109 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             usableCovering.isNotEmpty
         ? _sourceUnavailableFallbackText(slot.preferredPackId!, s)
         : null;
-    return AppCard(
-      key: const ValueKey<String>('auto_detail_source_card'),
-      padding: const EdgeInsets.all(Tokens.s16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: <Widget>[
-                for (var i = 0; i < slots.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(right: Tokens.s8),
-                    child: ChoiceChip(
-                      key: ValueKey<String>(
-                        'auto_detail_client_tab_${slots[i].pkgSpec}',
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SectionHeader(
+          s.autoRulesSourceTitle,
+          key: const ValueKey<String>('auto_detail_source_header'),
+        ),
+        AppCard(
+          key: const ValueKey<String>('auto_detail_source_card'),
+          padding: const EdgeInsets.all(Tokens.s12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: <Widget>[
+                    for (var i = 0; i < slots.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(right: Tokens.s8),
+                        child: ChoiceChip(
+                          key: ValueKey<String>(
+                            'auto_detail_client_tab_${slots[i].pkgSpec}',
+                          ),
+                          selected: i == index,
+                          onSelected: (_) => setState(() => _slotIndex = i),
+                          label: Text(_packageLabel(s, slots[i])),
+                        ),
                       ),
-                      selected: i == index,
-                      onSelected: (_) => setState(() => _slotIndex = i),
-                      label: Text(_packageLabel(s, slots[i])),
+                  ],
+                ),
+              ),
+              const SizedBox(height: Tokens.s8),
+              if (covering.isEmpty) ...<Widget>[
+                Text(
+                  s.autoRulesNoRuleSummary,
+                  key: const ValueKey<String>('auto_detail_slot_no_rules'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                _shadowingBlock(context, s, slot),
+              ] else ...<Widget>[
+                if (_sourcePrefs.warnings.isNotEmpty) ...<Widget>[
+                  Text(
+                    s.autoRulesSourceWarning,
+                    key: const ValueKey<String>('auto_rules_source_warning'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.error,
                     ),
                   ),
+                  const SizedBox(height: Tokens.s4),
+                ],
+                if (fallbackText != null) ...<Widget>[
+                  Text(
+                    fallbackText,
+                    key: const ValueKey<String>(
+                      'auto_detail_source_fallback_note',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.error,
+                    ),
+                  ),
+                  const SizedBox(height: Tokens.s4),
+                ],
+                if (usableCovering.length >= 2) ...<Widget>[
+                  Text(
+                    s.autoRulesPriorityFallbackNote,
+                    key: const ValueKey<String>(
+                      'auto_detail_priority_fallback_note',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: Tokens.s4),
+                ],
+                for (final source in covering) ...<Widget>[
+                  _sourceOptionRow(
+                    context,
+                    s,
+                    source,
+                    rowKey: ValueKey<String>(
+                      'auto_detail_source_${source.packId}',
+                    ),
+                    selected: slot.effectiveSource?.packId == source.packId,
+                    enabled: !_sourceBusy && source.versionUsable,
+                    onTap: () => unawaited(
+                      _selectSource(source.packId, pkgKey: slot.pkgSpec),
+                    ),
+                    showOpen: true,
+                    openKey: ValueKey<String>(
+                      'auto_detail_open_sub_${source.packId}',
+                    ),
+                  ),
+                  const SizedBox(height: Tokens.s4),
+                ],
+                _shadowingBlock(context, s, slot),
               ],
-            ),
+            ],
           ),
-          const SizedBox(height: Tokens.s8),
-          if (covering.isEmpty) ...<Widget>[
-            Text(
-              s.autoRulesNoRuleSummary,
-              key: const ValueKey<String>('auto_detail_slot_no_rules'),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            _shadowingBlock(context, s, slot),
-          ] else ...<Widget>[
-            Text(s.autoRulesSourceTitle, style: theme.textTheme.titleMedium),
-            if (_sourcePrefs.warnings.isNotEmpty) ...<Widget>[
-              const SizedBox(height: Tokens.s4),
-              Text(
-                s.autoRulesSourceWarning,
-                key: const ValueKey<String>('auto_rules_source_warning'),
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
-              ),
-            ],
-            if (fallbackText != null) ...<Widget>[
-              const SizedBox(height: Tokens.s4),
-              Text(
-                fallbackText,
-                key: const ValueKey<String>('auto_detail_source_fallback_note'),
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
-              ),
-            ],
-            if (usableCovering.length >= 2) ...<Widget>[
-              const SizedBox(height: Tokens.s4),
-              Text(
-                s.autoRulesPriorityFallbackNote,
-                key: const ValueKey<String>(
-                  'auto_detail_priority_fallback_note',
-                ),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-            const SizedBox(height: Tokens.s8),
-            for (final source in covering)
-              _buildSourceOption(
-                context,
-                key: ValueKey<String>('auto_detail_source_${source.packId}'),
-                title: source.entry.displayName,
-                subtitle: _sourceSubtitle(source, s),
-                selected: slot.effectiveSource?.packId == source.packId,
-                enabled: !_sourceBusy && source.versionUsable,
-                official: _isOfficialSource(source),
-                onTap: !_sourceBusy && source.versionUsable
-                    ? () => unawaited(
-                        _selectSource(source.packId, pkgKey: slot.pkgSpec),
-                      )
-                    : null,
-              ),
-            _shadowingBlock(context, s, slot),
-          ],
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -981,85 +1242,6 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildSourceOption(
-    BuildContext context, {
-    required Key key,
-    required String title,
-    required String subtitle,
-    required bool selected,
-    required bool enabled,
-    required bool official,
-    required VoidCallback? onTap,
-  }) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final titleColor = enabled ? scheme.onSurface : scheme.onSurfaceVariant;
-    final subtitleColor = enabled
-        ? scheme.onSurfaceVariant
-        : scheme.onSurfaceVariant.withValues(alpha: 0.7);
-    final s = stringsOf(context);
-    return InkWell(
-      key: key,
-      borderRadius: Tokens.br8,
-      onTap: enabled ? onTap : null,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Icon(
-                  selected
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                  size: Tokens.iconMd,
-                  color: enabled
-                      ? (selected ? scheme.primary : scheme.onSurfaceVariant)
-                      : scheme.onSurfaceVariant.withValues(alpha: 0.5),
-                ),
-              ),
-              const SizedBox(width: Tokens.s8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Flexible(
-                          child: Text(
-                            title,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: titleColor,
-                            ),
-                          ),
-                        ),
-                        if (official) ...<Widget>[
-                          const SizedBox(width: Tokens.s8),
-                          _officialTag(context, s),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: subtitleColor,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -1258,6 +1440,13 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     );
   }
 
+  String? _displayedSourceName(RuleAppDto slice) {
+    for (final source in _group.allSources) {
+      if (source.ruleApp.key == slice.key) return source.entry.displayName;
+    }
+    return null;
+  }
+
   Widget _scenesSection(
     BuildContext context,
     RstarStrings s,
@@ -1265,8 +1454,15 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
   ) {
     final locale = Localizations.localeOf(context).languageCode;
     final disabled = _group.disabledState == AppDisabledState.disabled;
+    final currentName = _active.length > 1 ? _displayedSourceName(slice) : null;
+    final headerTitle = currentName != null && currentName.isNotEmpty
+        ? s.autoRulesScenesCurrentSource(currentName)
+        : s.autoRulesScenesTitle;
     final children = <Widget>[
-      SectionHeader(s.autoRulesScenesTitle),
+      SectionHeader(
+        headerTitle,
+        key: const ValueKey<String>('auto_detail_scenes_header'),
+      ),
       for (final scene in slice.scenes) ...<Widget>[
         const SizedBox(height: Tokens.s12),
         _sceneCard(context, s, locale, slice, scene),
@@ -1296,25 +1492,59 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     final constrainedVersions = scene.versions
         .where((RuleVersionDto version) => version.kind != 'none')
         .toList(growable: false);
+    final singleMode = scene.modes.length <= 1;
     return AppCard(
       key: ValueKey<String>('auto_detail_scene_${scene.id}'),
       padding: const EdgeInsets.fromLTRB(
         Tokens.s16,
         Tokens.s12,
+        Tokens.s16,
         Tokens.s8,
-        Tokens.s12,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
+            key: ValueKey<String>('auto_scene_header_${scene.id}'),
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
               Expanded(
-                child: Text(
-                  sceneDisplayName(scene, s, locale),
-                  style: theme.textTheme.titleMedium,
+                child: Column(
+                  key: ValueKey<String>('auto_scene_info_${scene.id}'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      sceneDisplayName(scene, s, locale),
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    if (scene.aliases.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: Tokens.s4),
+                        child: Text(
+                          s.autoRulesAliases(scene.aliases.join(', ')),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    for (final version in constrainedVersions)
+                      Padding(
+                        padding: const EdgeInsets.only(top: Tokens.s4),
+                        child: Text(
+                          '${s.autoRulesVersionLine(version.ruleId, versionConstraintText(version, s))}'
+                          '${slice.ignoreVersion ? ' · ${s.autoRulesVersionIgnored}' : ''}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: slice.ignoreVersion
+                                ? scheme.onSurfaceVariant
+                                : scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
+              const SizedBox(width: Tokens.s8),
               Switch(
                 key: ValueKey<String>('auto_scene_switch_${scene.id}'),
                 value: scene.enabled,
@@ -1325,39 +1555,47 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
               ),
             ],
           ),
-          if (scene.aliases.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: Tokens.s4),
-              child: Text(
-                s.autoRulesAliases(scene.aliases.join(', ')),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
+          if (scene.modes.isNotEmpty) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Container(
+              height: Tokens.borderWidth,
+              color: Tokens.hairlineOf(context),
             ),
-          for (final version in constrainedVersions)
-            Padding(
-              padding: const EdgeInsets.only(top: Tokens.s4),
-              child: Text(
-                '${s.autoRulesVersionLine(version.ruleId, versionConstraintText(version, s))}'
-                '${slice.ignoreVersion ? ' · ${s.autoRulesVersionIgnored}' : ''}',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: slice.ignoreVersion
-                      ? scheme.onSurfaceVariant
-                      : scheme.onSurface,
-                ),
+            const SizedBox(height: Tokens.s4),
+            for (final mode in scene.modes)
+              _modeToggle(
+                context,
+                s,
+                slice,
+                scene,
+                mode,
+                enabledCount,
+                singleMode: singleMode,
               ),
-            ),
-          const SizedBox(height: Tokens.s8),
-          Wrap(
-            spacing: Tokens.s8,
-            runSpacing: Tokens.s4,
-            children: <Widget>[
-              for (final mode in scene.modes)
-                _modeToggle(context, s, slice, scene, mode, enabledCount),
-            ],
-          ),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _modeCheckbox(
+    BuildContext context, {
+    required Key key,
+    required bool checked,
+    required bool active,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = active
+        ? (checked ? scheme.primary : scheme.onSurfaceVariant)
+        : scheme.onSurfaceVariant.withValues(alpha: 0.5);
+    return SizedBox(
+      key: key,
+      width: Tokens.iconMd,
+      height: Tokens.iconMd,
+      child: Icon(
+        checked ? Icons.check_box : Icons.check_box_outline_blank,
+        size: Tokens.iconMd,
+        color: color,
       ),
     );
   }
@@ -1368,35 +1606,63 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     RuleAppDto slice,
     RuleSceneDto scene,
     RuleModeStateDto mode,
-    int enabledCount,
-  ) {
+    int enabledCount, {
+    required bool singleMode,
+  }) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final isLastEnabled = mode.enabled && enabledCount <= 1;
     final canToggle = !_busy && scene.enabled && !isLastEnabled;
-    final color = scene.enabled ? null : theme.colorScheme.onSurfaceVariant;
+    final color = scene.enabled ? scheme.onSurface : scheme.onSurfaceVariant;
+    final hint = singleMode
+        ? s.autoRulesSceneSingleMode
+        : (isLastEnabled ? s.autoRulesSceneKeepOneMode : null);
+    final token = ruleModeToken(mode.mode);
     return InkWell(
-      key: ValueKey<String>(
-        'auto_scene_mode_${scene.id}_${ruleModeToken(mode.mode)}',
-      ),
+      key: ValueKey<String>('auto_scene_mode_${scene.id}_$token'),
       borderRadius: Tokens.br8,
       onTap: canToggle
           ? () => unawaited(_toggleMode(slice, scene, mode.mode))
           : null,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Checkbox(
-            value: mode.enabled,
-            onChanged: canToggle
-                ? (_) => unawaited(_toggleMode(slice, scene, mode.mode))
-                : null,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              _modeCheckbox(
+                context,
+                key: ValueKey<String>(
+                  'auto_scene_mode_check_${scene.id}_$token',
+                ),
+                checked: mode.enabled,
+                active: scene.enabled,
+              ),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  ruleModeLabel(mode.mode, s),
+                  style: theme.textTheme.bodyMedium?.copyWith(color: color),
+                ),
+              ),
+              if (hint != null) ...<Widget>[
+                const SizedBox(width: Tokens.s8),
+                Flexible(
+                  flex: 2,
+                  child: Text(
+                    hint,
+                    textAlign: TextAlign.end,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
-          Text(
-            ruleModeLabel(mode.mode, s),
-            style: theme.textTheme.bodyMedium?.copyWith(color: color),
-          ),
-          const SizedBox(width: Tokens.s4),
-        ],
+        ),
       ),
     );
   }

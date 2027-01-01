@@ -4774,6 +4774,24 @@ abstract class RstarStrings {
   String autoRulesSourceInternalId(String packId);
   String get autoRulesSourceBackupNote;
 
+  /// 详情页：第三方来源胶囊。
+  String get autoRulesSourceThirdPartyTag;
+
+  /// 详情页：来源更新时间（已格式化时间）。
+  String autoRulesSourceUpdatedAt(String time);
+
+  /// 详情页：场景仅剩最后一种启用方式提示。
+  String get autoRulesSceneKeepOneMode;
+
+  /// 详情页：场景只有一种识别方式时的柔和说明。
+  String get autoRulesSceneSingleMode;
+
+  /// 详情页：多源时场景分组标题（带当前显示来源名）。
+  String autoRulesScenesCurrentSource(String sourceName);
+
+  /// 详情页：版本适配分组标题。
+  String get autoRulesVersionSectionTitle;
+
   /// ---- 内置场景名（catalog::SCENES 的 name_key） ----
   String get autoSceneWechatPaySuccess;
   String get autoSceneWechatReceive;
@@ -10762,18 +10780,18 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoRulesViewSubscription => '查看订阅';
   @override
-  String get autoRulesPriorityFallbackNote => '优先使用所选来源，未匹配时自动尝试其他已启用来源。';
+  String get autoRulesPriorityFallbackNote => '优先使用所选来源，匹配不到时自动回退其他已启用来源';
   @override
   String autoRulesSourceUnavailableFallback(String sourceName) =>
       '原优先来源 $sourceName 当前不可用，已自动回退。';
   @override
   String get autoRulesSourceUnavailableUnknown => '此前选择的优先来源当前不可用，已改用其他来源';
   @override
-  String get autoRulesSourceVersionMatched => '适配';
+  String get autoRulesSourceVersionMatched => '版本已适配';
   @override
   String get autoRulesSourceVersionPending => '版本待确认';
   @override
-  String get autoRulesSourceVersionIncompatibleHint => '版本不匹配（忽略版本限制后可选用）';
+  String get autoRulesSourceVersionIncompatibleHint => '版本不匹配';
   @override
   String autoRulesSourceShadowedValid(String clientName, String sourceName) =>
       '「$clientName」已单独优先使用「$sourceName」，不受此处默认设置影响';
@@ -10879,7 +10897,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoRulesSourceAutoHint => '按订阅导入时间与规则包标识依次尝试';
   @override
-  String autoRulesSourceVersion(int version) => '版本 $version';
+  String autoRulesSourceVersion(int version) => 'v$version';
   @override
   String autoRulesSourceAuthor(String author) => '作者：$author';
   @override
@@ -10911,6 +10929,19 @@ class RstarStringsZh extends RstarStrings {
   String autoRulesSourceInternalId(String packId) => '规则包标识：$packId';
   @override
   String get autoRulesSourceBackupNote => '来源优先选择只保存在本机，不进备份；换机或恢复备份后按自动顺序尝试。';
+  @override
+  String get autoRulesSourceThirdPartyTag => '第三方';
+  @override
+  String autoRulesSourceUpdatedAt(String time) => '更新于 $time';
+  @override
+  String get autoRulesSceneKeepOneMode => '至少保留一项';
+  @override
+  String get autoRulesSceneSingleMode => '单一方式';
+  @override
+  String autoRulesScenesCurrentSource(String sourceName) =>
+      '场景 · 当前显示：$sourceName';
+  @override
+  String get autoRulesVersionSectionTitle => '版本适配';
 
   @override
   String get autoSceneWechatPaySuccess => '支付成功';
@@ -16887,7 +16918,7 @@ class RstarStringsEn extends RstarStrings {
   String get autoRulesViewSubscription => 'View subscription';
   @override
   String get autoRulesPriorityFallbackNote =>
-      'The chosen source is preferred; other enabled sources are tried automatically when it does not match.';
+      'The selected source is preferred; other enabled sources are used as fallback when it does not match';
   @override
   String autoRulesSourceUnavailableFallback(String sourceName) =>
       'The preferred source $sourceName is unavailable; using the automatic fallback.';
@@ -16895,12 +16926,11 @@ class RstarStringsEn extends RstarStrings {
   String get autoRulesSourceUnavailableUnknown =>
       'The previously preferred source is unavailable; another source is in use';
   @override
-  String get autoRulesSourceVersionMatched => 'Compatible';
+  String get autoRulesSourceVersionMatched => 'Version compatible';
   @override
   String get autoRulesSourceVersionPending => 'Version unverified';
   @override
-  String get autoRulesSourceVersionIncompatibleHint =>
-      'Version mismatch (available after ignoring the version limit)';
+  String get autoRulesSourceVersionIncompatibleHint => 'Version mismatch';
   @override
   String autoRulesSourceShadowedValid(String clientName, String sourceName) =>
       '$clientName already uses $sourceName as its own preferred source, so this default does not apply';
@@ -17018,7 +17048,7 @@ class RstarStringsEn extends RstarStrings {
   String get autoRulesSourceAutoHint =>
       'Tries subscriptions by import time and pack identifier';
   @override
-  String autoRulesSourceVersion(int version) => 'Version $version';
+  String autoRulesSourceVersion(int version) => 'v$version';
   @override
   String autoRulesSourceAuthor(String author) => 'By $author';
   @override
@@ -17053,6 +17083,19 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoRulesSourceBackupNote =>
       'Source priority is stored only on this device and not in backups; after restoring or moving to a new device, automatic order is used.';
+  @override
+  String get autoRulesSourceThirdPartyTag => 'Third-party';
+  @override
+  String autoRulesSourceUpdatedAt(String time) => 'Updated $time';
+  @override
+  String get autoRulesSceneKeepOneMode => 'Keep at least one';
+  @override
+  String get autoRulesSceneSingleMode => 'Single mode';
+  @override
+  String autoRulesScenesCurrentSource(String sourceName) =>
+      'Scenes · Showing: $sourceName';
+  @override
+  String get autoRulesVersionSectionTitle => 'Version compatibility';
 
   @override
   String get autoSceneWechatPaySuccess => 'Payment success';

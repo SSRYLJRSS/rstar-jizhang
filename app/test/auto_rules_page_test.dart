@@ -8,6 +8,7 @@ import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
+import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_app_aggregator.dart';
@@ -274,6 +275,7 @@ SubscriptionEntry _entry(
   String packId, {
   String? displayName,
   int importedAtMs = 1000,
+  int updatedAtMs = 1000,
   bool enabled = true,
   bool valid = true,
   List<String?> appNames = const <String?>[],
@@ -283,6 +285,7 @@ SubscriptionEntry _entry(
   id: packId,
   displayName: displayName ?? 'Rules $packId',
   importedAtMs: importedAtMs,
+  updatedAtMs: updatedAtMs,
   enabled: enabled,
   valid: valid,
   version: version,
@@ -2375,10 +2378,7 @@ void main() {
       find.byKey(const ValueKey<String>('auto_detail_source_packB')),
       findsOneWidget,
     );
-    expect(
-      find.textContaining(zh.autoRulesAllScenesDisabled('Rules packA')),
-      findsOneWidget,
-    );
+    expect(find.textContaining(zh.autoRulesSceneSummary(1, 0)), findsOneWidget);
 
     final singleRules = FakeAutoRulesGateway(
       catalog: _fullCatalog(<RuleAppDto>[
@@ -2471,10 +2471,7 @@ void main() {
       find.byKey(const ValueKey<String>('auto_detail_source_packB')),
       findsOneWidget,
     );
-    expect(
-      find.textContaining(zh.autoRulesAllScenesDisabled('Rules packA')),
-      findsOneWidget,
-    );
+    expect(find.textContaining(zh.autoRulesSceneSummary(1, 0)), findsOneWidget);
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_detail_source_packA')),
     );
@@ -2701,7 +2698,8 @@ void main() {
       sourcePreferences: _prefs(const <String, String>{}),
       onOpenSubscriptionDetail: (SubscriptionEntry item) async {},
     );
-    expect(find.text(zh.rulesOfficialCardTitle), findsOneWidget);
+    expect(find.text(zh.autoSubOfficialTag), findsOneWidget);
+    expect(find.text(zh.rulesOfficialCardTitle), findsNothing);
   });
 
   testWidgets('third_party_custom_group_detail_opens_and_passes_exact_entry', (
@@ -4293,13 +4291,17 @@ void main() {
     );
     expect(tester.widget<InkWell>(lastMode).onTap, isNull);
     expect(
-      tester
-          .widget<Checkbox>(
-            find.descendant(of: lastMode, matching: find.byType(Checkbox)),
-          )
-          .onChanged,
-      isNull,
+      find.descendant(
+        of: lastMode,
+        matching: find.byKey(
+          const ValueKey<String>(
+            'auto_scene_mode_check_wechat.pay_success_a11y',
+          ),
+        ),
+      ),
+      findsOneWidget,
     );
+    expect(find.byType(Checkbox), findsNothing);
     expect(rules.writes, hasLength(2));
 
     await tester.tap(
@@ -4315,13 +4317,17 @@ void main() {
     );
     expect(tester.widget<InkWell>(disabledMode).onTap, isNull);
     expect(
-      tester
-          .widget<Checkbox>(
-            find.descendant(of: disabledMode, matching: find.byType(Checkbox)),
-          )
-          .onChanged,
-      isNull,
+      find.descendant(
+        of: disabledMode,
+        matching: find.byKey(
+          const ValueKey<String>(
+            'auto_scene_mode_check_wechat.bill_detail_a11y',
+          ),
+        ),
+      ),
+      findsOneWidget,
     );
+    expect(find.byType(Checkbox), findsNothing);
 
     rules.writeError = StateError('boom');
     await tester.tap(
@@ -5058,6 +5064,771 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(zh.autoRulesSourceWarning), findsOneWidget);
+  });
+
+  testWidgets('详情页改版：顺序、语义胶囊、元信息与轻量订阅入口', (tester) async {
+    final updatedAtMs = DateTime(2026, 12, 30, 9, 5).millisecondsSinceEpoch;
+    final scenes = <RuleSceneDto>[
+      sceneDto(
+        id: 'packA.pay',
+        name: '支付',
+        aliases: const <String>['账单', '付款'],
+        enabled: true,
+        modes: const <RuleModeStateDto>[
+          RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+          RuleModeStateDto(mode: RuleModeDto.notice, enabled: true),
+        ],
+        versions: <RuleVersionDto>[
+          versionDto(
+            ruleId: 'packA.ocr.pay',
+            mode: RuleModeDto.ocr,
+            kind: 'prefix',
+            prefix: '8.0.',
+            summaryKey: 'ruleVersionPrefix',
+            summaryArg: '8.0.',
+          ),
+        ],
+      ),
+      sceneDto(
+        id: 'packA.bill',
+        name: '账单明细',
+        enabled: true,
+        modes: const <RuleModeStateDto>[
+          RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+        ],
+      ),
+    ];
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp(
+        'packA',
+        0,
+        const <String>['com.tencent.mm'],
+        scenes: scenes,
+        hasVersionConstraints: true,
+      ),
+    ]);
+    final installed = _installed(
+      'wechat',
+      versionName: '8.0.50',
+      versionCode: 80050,
+    );
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': installed,
+    });
+    final rules = FakeAutoRulesGateway(catalog: catalog, match: match);
+    final entry = _entry('packA', version: 4, updatedAtMs: updatedAtMs);
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: <SubscriptionEntry>[entry],
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    SubscriptionEntry? opened;
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: installed,
+      sourcePreferences: _prefs(const <String, String>{}),
+      onOpenSubscriptionDetail: (SubscriptionEntry item) async {
+        opened = item;
+      },
+    );
+
+    expect(find.byType(OutlinedButton), findsNothing);
+    expect(find.text('适配'), findsNothing);
+    expect(find.text(zh.autoRulesSourceVersionMatched), findsOneWidget);
+    expect(find.text(zh.autoRulesSourceThirdPartyTag), findsOneWidget);
+    expect(find.text(zh.autoSubOfficialTag), findsNothing);
+    expect(find.text('${zh.autoRulesViewSubscription} ›'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_third_party_tag_packA')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_status_packA')),
+      findsOneWidget,
+    );
+
+    final headerY = tester
+        .getTopLeft(find.byKey(const ValueKey<String>('auto_detail_header')))
+        .dy;
+    final sourceHeaderY = tester
+        .getTopLeft(
+          find.byKey(const ValueKey<String>('auto_detail_source_header')),
+        )
+        .dy;
+    final versionHeaderY = tester
+        .getTopLeft(
+          find.byKey(const ValueKey<String>('auto_detail_version_header')),
+        )
+        .dy;
+    final scenesHeaderY = tester
+        .getTopLeft(
+          find.byKey(const ValueKey<String>('auto_detail_scenes_header')),
+        )
+        .dy;
+    expect(headerY, lessThan(sourceHeaderY));
+    expect(sourceHeaderY, lessThan(versionHeaderY));
+    expect(versionHeaderY, lessThan(scenesHeaderY));
+
+    final expectedMeta =
+        '${zh.autoRulesSourceVersion(4)} · '
+        '${zh.autoRulesSceneSummary(2, 2)} · '
+        '${zh.autoRulesSourceUpdatedAt(formatSubscriptionTimestamp(updatedAtMs))}';
+    expect(find.text(expectedMeta), findsOneWidget);
+
+    final infoCenter = tester.getCenter(
+      find.byKey(const ValueKey<String>('auto_scene_info_packA.pay')),
+    );
+    final switchCenter = tester.getCenter(
+      find.byKey(const ValueKey<String>('auto_scene_switch_packA.pay')),
+    );
+    expect(switchCenter.dy, closeTo(infoCenter.dy, 0.5));
+
+    final sceneCard = find.byKey(
+      const ValueKey<String>('auto_detail_scene_packA.pay'),
+    );
+    final titleFinder = find.descendant(
+      of: sceneCard,
+      matching: find.text('支付'),
+    );
+    final checkboxFinder = find.byKey(
+      const ValueKey<String>('auto_scene_mode_check_packA.pay_a11y'),
+    );
+    expect(
+      tester.getTopLeft(checkboxFinder).dx,
+      closeTo(tester.getTopLeft(titleFinder).dx, 0.5),
+    );
+    expect(
+      tester
+          .getSize(
+            find.byKey(
+              const ValueKey<String>('auto_scene_mode_packA.pay_a11y'),
+            ),
+          )
+          .height,
+      greaterThanOrEqualTo(48),
+    );
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(of: checkboxFinder, matching: find.byType(Icon)),
+          )
+          .icon,
+      Icons.check_box,
+    );
+    expect(find.text(zh.autoRulesSceneSingleMode), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_detail_open_sub_packA')),
+    );
+    await tester.pumpAndSettle();
+    expect(identical(opened, entry), isTrue);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_scene_mode_packA.pay_notice')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(1));
+    expect(find.text(zh.autoRulesSceneKeepOneMode), findsOneWidget);
+    final lastMode = find.byKey(
+      const ValueKey<String>('auto_scene_mode_packA.pay_a11y'),
+    );
+    expect(tester.widget<InkWell>(lastMode).onTap, isNull);
+    await tester.tap(lastMode);
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(1));
+  });
+
+  testWidgets('详情页改版：多源来源行、切换与场景标题联动、图标不触发切换', (tester) async {
+    const officialId = kOfficialPackId;
+    const vendorId = 'vendor';
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp(
+        officialId,
+        0,
+        const <String>['com.tencent.mm'],
+        scenes: <RuleSceneDto>[
+          sceneDto(id: 'official.scene', name: '官方场景', source: 'subscription'),
+        ],
+      ),
+      _subRuleApp(
+        vendorId,
+        0,
+        const <String>['com.tencent.mm'],
+        scenes: <RuleSceneDto>[
+          sceneDto(id: 'vendor.scene', name: '第三方场景', source: 'subscription'),
+        ],
+      ),
+    ]);
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': _installed('wechat'),
+    });
+    final officialUpdatedAt = DateTime(2026, 12, 29, 10).millisecondsSinceEpoch;
+    final vendorUpdatedAt = DateTime(
+      2026,
+      12,
+      30,
+      11,
+      30,
+    ).millisecondsSinceEpoch;
+    final entries = <SubscriptionEntry>[
+      _entry(
+        officialId,
+        displayName: kOfficialPackDisplayName,
+        importedAtMs: 1000,
+        updatedAtMs: officialUpdatedAt,
+        version: 4,
+      ),
+      _entry(
+        vendorId,
+        importedAtMs: 2000,
+        updatedAtMs: vendorUpdatedAt,
+        version: 3,
+      ),
+    ];
+    final rules = FakeAutoRulesGateway(catalog: catalog, match: match);
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: entries,
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    SubscriptionEntry? opened;
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: _prefs(const <String, String>{}),
+      onOpenSubscriptionDetail: (SubscriptionEntry item) async {
+        opened = item;
+      },
+    );
+
+    const autoKey = ValueKey<String>('auto_detail_source_auto');
+    final officialRowKey = ValueKey<String>('auto_detail_source_$officialId');
+    final vendorRowKey = ValueKey<String>('auto_detail_source_$vendorId');
+    expect(find.byKey(autoKey), findsOneWidget);
+    expect(find.byKey(officialRowKey), findsOneWidget);
+    expect(find.byKey(vendorRowKey), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_priority_fallback_note')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesPriorityFallbackNote), findsOneWidget);
+    expect(zh.autoRulesPriorityFallbackNote, '优先使用所选来源，匹配不到时自动回退其他已启用来源');
+    expect(find.text(zh.autoRulesSourceThirdPartyTag), findsOneWidget);
+    expect(find.text(zh.autoSubOfficialTag), findsOneWidget);
+    expect(
+      find.byKey(ValueKey<String>('auto_detail_official_tag_$officialId')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ValueKey<String>('auto_detail_third_party_tag_$vendorId')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(
+          ValueKey<String>('auto_detail_source_status_$officialId'),
+        ),
+        matching: find.text(zh.autoRulesSourceVersionMatched),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey<String>('auto_detail_source_status_$vendorId')),
+        matching: find.text(zh.autoRulesSourceVersionMatched),
+      ),
+      findsOneWidget,
+    );
+    final officialMeta =
+        '${zh.autoRulesSourceVersion(4)} · '
+        '${zh.autoRulesSceneSummary(1, 1)} · '
+        '${zh.autoRulesSourceUpdatedAt(formatSubscriptionTimestamp(officialUpdatedAt))}';
+    final vendorMeta =
+        '${zh.autoRulesSourceVersion(3)} · '
+        '${zh.autoRulesSceneSummary(1, 1)} · '
+        '${zh.autoRulesSourceUpdatedAt(formatSubscriptionTimestamp(vendorUpdatedAt))}';
+    expect(find.text(officialMeta), findsOneWidget);
+    expect(find.text(vendorMeta), findsOneWidget);
+    expect(find.byIcon(Icons.open_in_new), findsNWidgets(2));
+    expect(
+      find.descendant(
+        of: find.byKey(vendorRowKey),
+        matching: find.byIcon(Icons.radio_button_unchecked),
+      ),
+      findsOneWidget,
+    );
+
+    Color? rowBackground(Key rowKey) {
+      final inks = tester.widgetList<Ink>(
+        find.ancestor(of: find.byKey(rowKey), matching: find.byType(Ink)),
+      );
+      for (final ink in inks) {
+        final decoration = ink.decoration;
+        if (decoration is BoxDecoration) return decoration.color;
+      }
+      return null;
+    }
+
+    final scheme = Theme.of(tester.element(find.byType(AutoRuleDetailPage)))
+        .colorScheme;
+    final selectedBackground = scheme.primary.withValues(
+      alpha: Tokens.alphaSoft,
+    );
+    expect(rowBackground(autoKey), selectedBackground);
+    expect(rowBackground(vendorRowKey), isNot(selectedBackground));
+    expect(
+      find.descendant(
+        of: find.byKey(autoKey),
+        matching: find.byIcon(Icons.radio_button_checked),
+      ),
+      findsOneWidget,
+    );
+
+    final initialPackId = group.packageSlots.first.effectiveSource!.packId;
+    final initialName = initialPackId == officialId
+        ? kOfficialPackDisplayName
+        : 'Rules $initialPackId';
+    expect(
+      find.text(zh.autoRulesScenesCurrentSource(initialName)),
+      findsOneWidget,
+    );
+
+    expect(rules.sourcePreferenceWrites, isEmpty);
+    await tester.tap(
+      find.byKey(ValueKey<String>('auto_detail_open_sub_$vendorId')),
+    );
+    await tester.pumpAndSettle();
+    expect(opened?.id, vendorId);
+    expect(rules.sourcePreferenceWrites, isEmpty);
+    expect(
+      find.descendant(
+        of: find.byKey(autoKey),
+        matching: find.byIcon(Icons.radio_button_checked),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(vendorRowKey));
+    await tester.pumpAndSettle();
+    expect(rules.sourcePreferenceWrites.last.pkgKey, 'com.tencent.mm');
+    expect(rules.sourcePreferenceWrites.last.packId, vendorId);
+    expect(
+      find.text(zh.autoRulesScenesCurrentSource('Rules $vendorId')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_scene_vendor.scene')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_scene_official.scene')),
+      findsNothing,
+    );
+    expect(rowBackground(vendorRowKey), selectedBackground);
+    expect(rowBackground(autoKey), isNot(selectedBackground));
+    expect(
+      find.descendant(
+        of: find.byKey(vendorRowKey),
+        matching: find.byIcon(Icons.radio_button_checked),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(autoKey));
+    await tester.pumpAndSettle();
+    expect(rules.sourcePreferenceWrites.last.packId, isNull);
+    expect(
+      find.text(zh.autoRulesScenesCurrentSource(initialName)),
+      findsOneWidget,
+    );
+    expect(rowBackground(autoKey), selectedBackground);
+
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: _prefs(const <String, String>{}),
+      fromSubDetail: true,
+      onOpenSubscriptionDetail: (SubscriptionEntry item) async {},
+    );
+    expect(
+      find.byKey(ValueKey<String>('auto_detail_open_sub_$vendorId')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(ValueKey<String>('auto_detail_open_sub_$officialId')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('详情页改版：Form B 共享来源行与图标入口', (tester) async {
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp('packA', 0, const <String>[
+        'com.jingdong.app.mall',
+        'com.jd.jrapp',
+      ]),
+      _subRuleApp('packB', 0, const <String>[
+        'com.jingdong.app.mall',
+        'com.jd.waimai',
+      ]),
+    ]);
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'jd': _installed('jd'),
+    });
+    final entries = <SubscriptionEntry>[
+      _entry(
+        'packA',
+        importedAtMs: 1000,
+        updatedAtMs: DateTime(2026, 12, 28, 8).millisecondsSinceEpoch,
+      ),
+      _entry(
+        'packB',
+        importedAtMs: 2000,
+        updatedAtMs: DateTime(2026, 12, 29, 8).millisecondsSinceEpoch,
+      ),
+    ];
+    final rules = FakeAutoRulesGateway(catalog: catalog, match: match);
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: entries,
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'jd',
+    );
+    expect(group.hasUniformCoverage, isFalse);
+    SubscriptionEntry? opened;
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: _installed('jd'),
+      sourcePreferences: _prefs(const <String, String>{}),
+      onOpenSubscriptionDetail: (SubscriptionEntry item) async {
+        opened = item;
+      },
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_packA')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_packB')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_open_sub_packA')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_open_sub_packB')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_meta_packA')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_meta_packB')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_third_party_tag_packA')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_third_party_tag_packB')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_status_packA')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_status_packB')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_priority_fallback_note')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_detail_open_sub_packB')),
+    );
+    await tester.pumpAndSettle();
+    expect(opened?.id, 'packB');
+    expect(rules.sourcePreferenceWrites, isEmpty);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_detail_source_packB')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.sourcePreferenceWrites.last.pkgKey, 'com.jingdong.app.mall');
+    expect(rules.sourcePreferenceWrites.last.packId, 'packB');
+    expect(
+      find.text(zh.autoRulesScenesCurrentSource('Rules packB')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_scene_packB.pay')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('详情页改版：失效优先来源回退提示与写失败保持原选择', (tester) async {
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp('packA', 0, const <String>['com.tencent.mm']),
+      _subRuleApp('packB', 0, const <String>['com.tencent.mm']),
+    ]);
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': _installed('wechat'),
+    });
+    final pref = _prefs(const <String, String>{
+      'com.tencent.mm': 'pack.deleted',
+    });
+    final rules = FakeAutoRulesGateway(
+      catalog: catalog,
+      match: match,
+      sourcePreferences: pref,
+    )..sourcePreferenceWriteError = const AutoSubException('storage_error');
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: <SubscriptionEntry>[
+          _entry('packA', importedAtMs: 1000),
+          _entry('packB', importedAtMs: 2000),
+        ],
+        sourcePreferences: pref,
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: pref,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_fallback_note')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesSourceUnavailableUnknown), findsOneWidget);
+    const autoKey = ValueKey<String>('auto_detail_source_auto');
+    expect(
+      find.descendant(
+        of: find.byKey(autoKey),
+        matching: find.byIcon(Icons.radio_button_checked),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_detail_source_packA')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoRulesSourceWriteFailed), findsOneWidget);
+    expect(rules.sourcePreferenceWrites, hasLength(1));
+    expect(rules.sourcePreferences.preferred.single.packId, 'pack.deleted');
+    expect(
+      find.descendant(
+        of: find.byKey(autoKey),
+        matching: find.byIcon(Icons.radio_button_checked),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_fallback_note')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('详情页改版：320/380/600dp 与 2.0x 无溢出', (tester) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final longAlias = '一个非常非常非常非常非常长的别名用于测试窄屏换行';
+    final scenes = <RuleSceneDto>[
+      sceneDto(
+        id: 'vendor.pay',
+        name: '一个非常非常非常非常长的场景名称',
+        aliases: <String>[longAlias],
+        enabled: true,
+        modes: const <RuleModeStateDto>[
+          RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+          RuleModeStateDto(mode: RuleModeDto.notice, enabled: true),
+        ],
+        versions: <RuleVersionDto>[
+          versionDto(
+            ruleId: 'vendor.ocr.pay',
+            mode: RuleModeDto.ocr,
+            kind: 'prefix',
+            prefix: '8.0.',
+            summaryKey: 'ruleVersionPrefix',
+            summaryArg: '8.0.',
+          ),
+        ],
+      ),
+      sceneDto(
+        id: 'vendor.bill',
+        name: '账单明细',
+        enabled: true,
+        modes: const <RuleModeStateDto>[
+          RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+        ],
+      ),
+    ];
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp(
+        kOfficialPackId,
+        0,
+        const <String>['com.tencent.mm'],
+        scenes: scenes,
+        hasVersionConstraints: true,
+      ),
+      _subRuleApp(
+        'vendor',
+        0,
+        const <String>['com.tencent.mm'],
+        scenes: scenes,
+        hasVersionConstraints: true,
+      ),
+    ]);
+    final installed = _installed(
+      'wechat',
+      versionName: '8.0.50',
+      versionCode: 80050,
+    );
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': installed,
+    });
+    final entries = <SubscriptionEntry>[
+      _entry(
+        kOfficialPackId,
+        displayName: '一个非常非常非常非常长的官方订阅名称',
+        importedAtMs: 1000,
+        updatedAtMs: DateTime(2026, 12, 28, 8).millisecondsSinceEpoch,
+      ),
+      _entry(
+        'vendor',
+        displayName: '一个非常非常非常非常长的第三方订阅名称',
+        importedAtMs: 2000,
+        updatedAtMs: DateTime(2026, 12, 29, 8).millisecondsSinceEpoch,
+      ),
+    ];
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: entries,
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    for (final size in const <Size>[
+      Size(320, 640),
+      Size(380, 800),
+      Size(600, 900),
+    ]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      final rules = FakeAutoRulesGateway(catalog: catalog, match: match);
+      await tester.pumpWidget(
+        _app(
+          key: UniqueKey(),
+          AutoRuleDetailPage(
+            key: UniqueKey(),
+            gateway: rules,
+            group: group,
+            installed: true,
+            installedStatus: installed,
+            sourcePreferences: _prefs(const <String, String>{}),
+            disabledKeys: const <String>{},
+            onOpenSubscriptionDetail: (SubscriptionEntry item) async {},
+          ),
+          textScale: 2.0,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'size $size initial');
+      for (var i = 0; i < 6; i++) {
+        await tester.drag(find.byType(ListView), const Offset(0, -500));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'size $size scroll $i');
+      }
+    }
+
+    final singleCatalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp(
+        'packA',
+        0,
+        const <String>['com.tencent.mm'],
+        scenes: scenes,
+        hasVersionConstraints: true,
+      ),
+    ]);
+    final singleGroup = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: singleCatalog,
+        entries: <SubscriptionEntry>[
+          _entry(
+            'packA',
+            displayName: '一个非常非常非常非常长的第三方订阅名称',
+            importedAtMs: 1000,
+            updatedAtMs: DateTime(2026, 12, 29, 8).millisecondsSinceEpoch,
+          ),
+        ],
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpWidget(
+      _app(
+        key: UniqueKey(),
+        AutoRuleDetailPage(
+          key: UniqueKey(),
+          gateway: FakeAutoRulesGateway(catalog: singleCatalog, match: match),
+          group: singleGroup,
+          installed: true,
+          installedStatus: installed,
+          sourcePreferences: _prefs(const <String, String>{}),
+          disabledKeys: const <String>{},
+          onOpenSubscriptionDetail: (SubscriptionEntry item) async {},
+        ),
+        textScale: 2.0,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'single initial');
+    for (var i = 0; i < 6; i++) {
+      await tester.drag(find.byType(ListView), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'single scroll $i');
+    }
   });
 
   testWidgets('导入重复：跨来源拒绝、官方来源冲突与官方白名单同源放行', (tester) async {
