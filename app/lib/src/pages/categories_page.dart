@@ -1308,9 +1308,9 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
             ),
             AppCard(
               padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+              // 不自动聚焦：下方有图标盘/色盘，弹出键盘会挡住它们。
               child: TextField(
                 controller: _name,
-                autofocus: true,
                 textInputAction: TextInputAction.done,
                 decoration: cardInputDecoration(hint: s.nameHint),
               ),

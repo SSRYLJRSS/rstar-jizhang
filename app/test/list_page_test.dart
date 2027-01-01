@@ -1000,17 +1000,24 @@ void main() {
     });
 
     List<DetailDto> summaryRows() => <DetailDto>[
-      // 支出 1.50 退 0.50 → 净支出 1.00。
-      _detail(id: 1, amountCents: 150, refundCents: 50),
-      // 收入 3.50 退 0.50 → 净收入 3.00。
-      _detail(id: 2, detailType: 1, amountCents: 350, refundCents: 50),
-      _detail(id: 3, detailType: 2, amountCents: 500),
+      // 支出 1.50 退 0.50 → 净支出 1.00（受退款保护行，单行点选）。
+      _detail(id: 1, amountCents: 150, refundCents: 50, categoryName: '退支出'),
+      // 收入 3.50 退 0.50 → 净收入 3.00（受退款保护行，单行点选）。
+      _detail(
+        id: 2,
+        detailType: 1,
+        amountCents: 350,
+        refundCents: 50,
+        categoryName: '退收入',
+      ),
+      _detail(id: 3, detailType: 2, amountCents: 500, categoryName: '转账'),
       // 不计入收支，不参与摘要。
       _detail(
         id: 4,
         amountCents: 9999,
         includeInBudget: false,
         countsInRegularStats: false,
+        categoryName: '待报销',
       ),
     ];
 
@@ -1057,14 +1064,21 @@ void main() {
     });
 
     testWidgets('摘要按计入收支与退款净额汇总（英文）', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         _listHost(loadMonth: _monthLoader(summaryRows())),
       );
       await tester.pumpAndSettle();
-      await tester.longPress(find.text('Food').first);
+      await tester.longPress(find.text('退支出'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Select all'));
-      await tester.pumpAndSettle();
+      // 退款行被全选排除；逐行点选把 4 笔都选上以验证净额摘要口径。
+      for (final name in <String>['退收入', '转账', '待报销']) {
+        await tester.tap(find.text(name));
+        await tester.pumpAndSettle();
+      }
 
       final summary = tester.widget<Text>(
         find.byKey(const Key('batchSummary')),
@@ -1076,6 +1090,10 @@ void main() {
     });
 
     testWidgets('摘要按计入收支与退款净额汇总（中文）', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         _listHost(
           locale: const Locale('zh'),
@@ -1083,10 +1101,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.longPress(find.text('Food').first);
+      await tester.longPress(find.text('退支出'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('全选'));
-      await tester.pumpAndSettle();
+      // 退款行被全选排除；逐行点选把 4 笔都选上以验证净额摘要口径。
+      for (final name in <String>['退收入', '转账', '待报销']) {
+        await tester.tap(find.text(name));
+        await tester.pumpAndSettle();
+      }
 
       final summary = tester.widget<Text>(
         find.byKey(const Key('batchSummary')),
@@ -1095,6 +1116,70 @@ void main() {
       expect(text, '已选 4 笔 · 收入 +3.00 · 支出 -1.00 · 净额 2.00');
       expect(text, isNot(contains('5.00')));
       expect(text, isNot(contains('99.99')));
+    });
+
+    testWidgets('全选跳过受保护退款行，立即变为可清空，批量删除只删普通行', (tester) async {
+      final calls = <List<int>>[];
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, amountCents: 100, categoryName: 'Normal A'),
+            _detail(
+              id: 2,
+              amountCents: 50,
+              categoryName: 'Refund child',
+              fromSrc: 5,
+            ),
+            _detail(
+              id: 3,
+              amountCents: 300,
+              categoryName: 'Refunded parent',
+              refundCents: 100,
+            ),
+            _detail(id: 4, amountCents: 200, categoryName: 'Normal B'),
+          ]),
+          deleteDetails: (ids) async => calls.add(ids),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 长按普通行进入批量态；全选只选普通行 id 1、4。
+      await tester.longPress(find.text('Normal A'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+
+      String summaryText() => tester
+          .widget<Text>(find.byKey(const Key('batchSummary')))
+          .textSpan!
+          .toPlainText();
+      expect(find.text('Clear'), findsOneWidget);
+      expect(
+        summaryText(),
+        '2 selected · Income 0.00 · Expense -3.00 · Net -3.00',
+      );
+
+      // 清空后再次全选仍只含普通行，批量删除不再被退款守卫拦下。
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+      expect(find.text('Select all'), findsOneWidget);
+      expect(summaryText(), '0 selected');
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clear'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('batchDelete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+      expect(calls, <List<int>>[
+        <int>[1, 4],
+      ]);
+      expect(find.textContaining('selected'), findsNothing);
     });
 
     for (final width in <double>[320, 360]) {

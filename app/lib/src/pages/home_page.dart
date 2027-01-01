@@ -1103,13 +1103,20 @@ class HomePageState extends State<HomePage> {
                   style: theme.textTheme.titleMedium,
                 ),
               ),
-              Flexible(
-                child: Text(
-                  s.homeSetBudget,
-                  textAlign: TextAlign.end,
-                  style: TextStyle(
-                    fontSize: Tokens.fontLabel,
-                    color: scheme.primary,
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: kTrailingAmountMaxWidth(context),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    s.homeSetBudget,
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                      fontSize: Tokens.fontLabel,
+                      color: scheme.primary,
+                    ),
                   ),
                 ),
               ),

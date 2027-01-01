@@ -1068,6 +1068,19 @@ class ChartsPageState extends State<ChartsPage> {
   // 摘要
   // ==========================================================================
 
+  /// 行尾右侧值：短值由左侧 Expanded 顶到最右，长值在最大宽度内等比缩小不溢出。
+  ///
+  /// Row 对非 flex 子项传无界宽度，`ConstrainedBox` 只给上限；因此短值保持
+  /// 自然宽并贴紧行尾，长值由 `FittedBox(scaleDown)` 缩放，避免把行撑破。
+  Widget _trailingRowValue(Widget child) => ConstrainedBox(
+    constraints: BoxConstraints(maxWidth: kTrailingAmountMaxWidth(context)),
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: child,
+    ),
+  );
+
   Widget _merchantSummaryCard(RstarStrings s) {
     final m = _merchantMetrics();
     final scheme = Theme.of(context).colorScheme;
@@ -1224,15 +1237,11 @@ class ChartsPageState extends State<ChartsPage> {
                     ),
                   ),
                   const SizedBox(width: Tokens.s8),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                        moneyTextOf(
-                          row.value,
-                          currency: CurrencyScope.maybeCurrencyOf(context),
-                        ),
+                  _trailingRowValue(
+                    Text(
+                      moneyTextOf(
+                        row.value,
+                        currency: CurrencyScope.maybeCurrencyOf(context),
                       ),
                     ),
                   ),
@@ -1381,46 +1390,37 @@ class ChartsPageState extends State<ChartsPage> {
                 ),
               ),
               if (!budget.hasTotalBudget)
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      s.homeSetBudget,
-                      style: TextStyle(
-                        fontSize: Tokens.fontLabel,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
+                _trailingRowValue(
+                  Text(
+                    s.homeSetBudget,
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                      fontSize: Tokens.fontLabel,
+                      color: Theme.of(context).colorScheme.primary,
                     ),
                   ),
                 )
               else ...<Widget>[
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          s.budgetRemaining,
-                          style: TextStyle(
-                            fontSize: Tokens.fontCaption,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                          ),
+                _trailingRowValue(
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        s.budgetRemaining,
+                        style: TextStyle(
+                          fontSize: Tokens.fontCaption,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
-                        const SizedBox(width: Tokens.s4),
-                        MoneyText(
-                          remaining,
-                          kind: remaining < 0
-                              ? MoneyKind.expense
-                              : MoneyKind.neutral,
-                          size: MoneySize.title,
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: Tokens.s4),
+                      MoneyText(
+                        remaining,
+                        kind: remaining < 0
+                            ? MoneyKind.expense
+                            : MoneyKind.neutral,
+                        size: MoneySize.title,
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -1643,12 +1643,8 @@ class ChartsPageState extends State<ChartsPage> {
               ),
             ),
             const SizedBox(width: Tokens.s8),
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: MoneyText(bucket.amountCents, size: MoneySize.label),
-              ),
+            _trailingRowValue(
+              MoneyText(bucket.amountCents, size: MoneySize.label),
             ),
             const SizedBox(width: Tokens.s8),
             SizedBox(
@@ -2268,16 +2264,8 @@ class ChartsPageState extends State<ChartsPage> {
                 ),
               ),
               const SizedBox(width: Tokens.s8),
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerRight,
-                  child: MoneyText(
-                    total,
-                    kind: MoneyKind.income,
-                    size: MoneySize.title,
-                  ),
-                ),
+              _trailingRowValue(
+                MoneyText(total, kind: MoneyKind.income, size: MoneySize.title),
               ),
             ],
           ),
@@ -2327,15 +2315,11 @@ class ChartsPageState extends State<ChartsPage> {
                         ),
                       ),
                       const SizedBox(width: Tokens.s8),
-                      Flexible(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: MoneyText(
-                            bucket.amountCents,
-                            kind: MoneyKind.income,
-                            size: MoneySize.label,
-                          ),
+                      _trailingRowValue(
+                        MoneyText(
+                          bucket.amountCents,
+                          kind: MoneyKind.income,
+                          size: MoneySize.label,
                         ),
                       ),
                     ],
@@ -2428,16 +2412,13 @@ class ChartsPageState extends State<ChartsPage> {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    s.reportOpenAccounts,
-                    style: TextStyle(
-                      fontSize: Tokens.fontLabel,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
+              _trailingRowValue(
+                Text(
+                  s.reportOpenAccounts,
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    fontSize: Tokens.fontLabel,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
                 ),
               ),

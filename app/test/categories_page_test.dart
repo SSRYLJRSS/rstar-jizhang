@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
 import 'package:rstar_flutter/src/design/components/delayed_drag_start_listener.dart';
+import 'package:rstar_flutter/src/design/components/picker_sheet.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/categories_page.dart';
@@ -98,7 +99,7 @@ void main() {
               legacyAuditReadOnly: false,
               pendingMigration: false,
             ),
-            tree: _tree(),
+            tree: api.tree,
           ),
         ),
       ),
@@ -124,6 +125,64 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Edit category'), findsOneWidget);
+  });
+
+  testWidgets('二级分类编辑/新建表单不抢键盘焦点，图标盘保持可见', (tester) async {
+    tester.view.physicalSize = const Size(393, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final tree = <CategoryGroupTreeDto>[
+      ..._tree(),
+      CategoryGroupTreeDto(
+        id: 12,
+        name: 'Empty',
+        detailType: 0,
+        categories: const <CategoryDto>[],
+      ),
+    ];
+    await pumpPage(tester, _FakeApi(tree: tree));
+
+    Future<void> expectOpenFormDoesNotStealFocus(String title) async {
+      final sheet = find.byType(PickerSheet);
+      expect(
+        find.descendant(of: sheet, matching: find.text(title)),
+        findsOneWidget,
+      );
+      final field = tester.widget<TextField>(
+        find.descendant(of: sheet, matching: find.byType(TextField)),
+      );
+      expect(field.autofocus, isFalse);
+      final editable = tester.widget<EditableText>(
+        find.descendant(of: sheet, matching: find.byType(EditableText)),
+      );
+      expect(editable.focusNode.hasFocus, isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
+      // 图标盘在首屏可见（未被键盘遮住）。
+      final iconAuto = find.byIcon(Icons.auto_awesome_outlined);
+      expect(iconAuto, findsOneWidget);
+      final rect = tester.getRect(iconAuto);
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThanOrEqualTo(900));
+    }
+
+    // 编辑二级分类：打开表单后焦点不落在名称输入框。
+    await tester.tap(find.text('Lunch'));
+    await tester.pumpAndSettle();
+    await expectOpenFormDoesNotStealFocus('Edit category');
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+
+    // 新建二级分类：与编辑统一，不自动聚焦。
+    await tester.tap(find.text('Empty'));
+    // 一级组行同时识别双击，单击要等双击超时后才落到 onTap。
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.emptyCreate')),
+    );
+    await tester.pumpAndSettle();
+    await expectOpenFormDoesNotStealFocus('New subcategory');
   });
 
   testWidgets('二级分类 ⋮ 菜单只有属性与删除', (tester) async {

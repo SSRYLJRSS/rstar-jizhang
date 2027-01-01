@@ -993,21 +993,27 @@ class _ListPageState extends State<ListPage> {
   // 批量态
   // ==========================================================================
 
+  /// 受退款删除守卫保护的行：退款子单（`from_src=5`）与含退款的父单。
+  bool _isProtectedRefundRow(DetailDto row) =>
+      row.fromSrc == 5 || row.refundCents > 0;
+
   /// 受退款删除守卫保护的行 → 具体提示；null = 普通可删行。
   ///
   /// 与 Rust `ensure_deletable_details` 同口径：`from_src=5`（退款子单/差额行）
-  /// 与含退款的父单不能普通删除；bridge 仍是权威兜底。批量态仍允许选中这些行
-  /// 做备注/分类等操作，只在删除前给出具体原因并拦下。
+  /// 与含退款的父单不能普通删除；bridge 仍是权威兜底。全选跳过这些行，避免
+  /// 一次全选后批量删除被守卫拦下；单行仍可点选做备注/分类等操作，删除前
+  /// 给出具体原因并拦下。
   String? _deleteBlockedReason(DetailDto row, RstarStrings s) {
+    if (!_isProtectedRefundRow(row)) return null;
     if (row.fromSrc == 5) return s.deleteRefundChildBlocked;
-    if (row.refundCents > 0) return s.deleteRefundedParentBlocked;
-    return null;
+    return s.deleteRefundedParentBlocked;
   }
 
-  /// 批量态可选中的行 id（保持全部行可选，删除守卫在提交前拦截）。
+  /// 批量态可选中的行 id：跳过受退款删除守卫保护的行。
   List<int> _selectableIds() => <int>[
     for (final group in _month?.days ?? const <DayGroupDto>[])
-      for (final row in group.rows) row.id,
+      for (final row in group.rows)
+        if (!_isProtectedRefundRow(row)) row.id,
   ];
 
   /// 进入批量态并选中一笔（长按入口）。

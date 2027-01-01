@@ -53,6 +53,8 @@ DetailDto _detail(
   int comboGroupId = 0,
   String accountName = 'cash',
   String remark = '',
+  int fromSrc = 0,
+  int refundCents = 0,
 }) => DetailDto(
   bookId: 1,
   budgetExclude: false,
@@ -74,10 +76,10 @@ DetailDto _detail(
   currencyId: 0,
   currencyRateX1000: 1000,
   currencyNote: '',
-  fromSrc: 0,
+  fromSrc: fromSrc,
   bxState: 0,
   preferentialCents: 0,
-  refundCents: 0,
+  refundCents: refundCents,
   feeCents: 0,
   includeInBudget: true,
   countsInRegularStats: true,
@@ -1155,5 +1157,68 @@ void main() {
         }
       },
     );
+  });
+
+  testWidgets('批量全选排除受保护退款行，allSelected 变为可清空，批量删除只删普通行', (tester) async {
+    final deleted = <List<int>>[];
+    final rows = <DetailDto>[
+      _detail(1, name: 'Normal A'),
+      _detail(2, name: 'Refund child', fromSrc: 5),
+      _detail(3, name: 'Refunded parent', refundCents: 100),
+      _detail(4, name: 'Normal B'),
+    ];
+    await tester.pumpWidget(
+      _app(
+        SearchPage(
+          initialInfo: _info,
+          loadPage: (book, keyword, filter, limit, offset) async =>
+              SearchPageDto(
+                rows: rows,
+                hasMore: false,
+                totalCount: 4,
+                expenseCents: 400,
+                incomeCents: 0,
+                matchedNetCents: 0,
+              ),
+          deleteDetails: (ids) async =>
+              deleted.add(ids.map((id) => id.toInt()).toList()),
+        ),
+      ),
+    );
+    await tester.pump();
+    await _searchFor(tester, 'x');
+    await tester.pumpAndSettle();
+    expect(find.text('Normal A'), findsOneWidget);
+
+    // 长按普通行进入批量态并选中它。
+    await tester.longPress(find.text('Normal A'));
+    await tester.pumpAndSettle();
+
+    // 全选只选普通行（2 笔）；allSelected 立即为真 → 动作变「清空」。
+    await tester.tap(find.text('Select all'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear'), findsOneWidget);
+    // 批量栏与顶栏各显示一次已选笔数。
+    expect(find.text('2 selected'), findsNWidgets(2));
+
+    // 清空后再次全选仍只含普通行。
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select all'), findsOneWidget);
+    expect(find.text('0 selected'), findsNWidgets(2));
+    await tester.tap(find.text('Select all'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear'), findsOneWidget);
+
+    // 批量删除成功（不再被退款删除守卫拦下），只删普通行 id 1、4。
+    await tester.tap(find.byKey(const Key('searchBatchDelete')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(deleted, <List<int>>[
+      <int>[1, 4],
+    ]);
+    expect(find.text('Deleted 2 entries'), findsOneWidget);
   });
 }

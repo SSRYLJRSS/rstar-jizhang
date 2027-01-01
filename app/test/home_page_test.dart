@@ -17,6 +17,7 @@ import 'package:rstar_flutter/src/design/components/day_group_card.dart';
 import 'package:rstar_flutter/src/design/components/detail_row.dart';
 import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/home_prefs.dart';
 import 'package:rstar_flutter/src/pages/home_page.dart';
 import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
@@ -256,6 +257,48 @@ void main() {
       expect(find.text('设置本月预算'), findsNothing);
       expect(find.text('本月预算'), findsOneWidget);
       expect(find.text('剩余'), findsOneWidget);
+    });
+
+    testWidgets('「设置本月预算」严格贴右（行尾 4dp + 箭头图标）', (tester) async {
+      await _pump(tester, () async => _snapshot());
+      final link = find.text('设置本月预算');
+      expect(link, findsOneWidget);
+      final row = find.ancestor(of: link, matching: find.byType(Row)).last;
+      expect(
+        tester.getRect(link).right,
+        closeTo(tester.getRect(row).right - Tokens.s4 - Tokens.iconSm, 0.5),
+      );
+    });
+
+    testWidgets('320dp + 2.0x：「设置本月预算」贴右且不溢出', (tester) async {
+      tester.view.physicalSize = const Size(320, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2.0)),
+              child: HomePage(
+                key: UniqueKey(),
+                bookId: 1,
+                loadSnapshot: () async => _snapshot(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final link = find.text('设置本月预算');
+      expect(link, findsOneWidget);
+      final row = find.ancestor(of: link, matching: find.byType(Row)).last;
+      expect(
+        tester.getRect(link).right,
+        closeTo(tester.getRect(row).right - Tokens.s4 - Tokens.iconSm, 0.5),
+      );
     });
 
     testWidgets('Hero 结余为收入减支出（负数用支出色与负号）', (tester) async {

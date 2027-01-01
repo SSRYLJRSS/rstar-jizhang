@@ -460,7 +460,7 @@ class _AboutPageState extends State<AboutPage> {
             ),
           ),
           // 包名等长值在窄屏省略，不把行撑破
-          Flexible(
+          Expanded(
             flex: 2,
             child: Text(
               value,

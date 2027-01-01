@@ -723,8 +723,21 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
+  /// 受退款删除守卫保护的行：退款子单（`from_src=5`）与含退款的父单。
+  ///
+  /// 与 Rust `ensure_deletable_details` 同口径；全选跳过它们，避免一次全选后
+  /// 批量删除被本地守卫整体拦下；单行仍可点选做备注/分类，删除前给出原因。
+  bool _isProtectedRefundRow(DetailDto row) =>
+      row.fromSrc == 5 || row.refundCents > 0;
+
+  /// 全选可选中的行 id：跳过受退款删除守卫保护的行。
+  List<int> _selectableIds() => <int>[
+    for (final row in _results)
+      if (!_isProtectedRefundRow(row)) row.id.toInt(),
+  ];
+
   void _toggleSelectAll() {
-    final ids = <int>[for (final row in _results) row.id.toInt()];
+    final ids = _selectableIds();
     if (ids.isEmpty || _busy) return;
     setState(() {
       if (ids.every(_selected.contains)) {
@@ -743,9 +756,9 @@ class _SearchPageState extends State<SearchPage> {
   ];
 
   String? _deleteBlockedReason(DetailDto row, RstarStrings s) {
+    if (!_isProtectedRefundRow(row)) return null;
     if (row.fromSrc == 5) return s.deleteRefundChildBlocked;
-    if (row.refundCents > 0) return s.deleteRefundedParentBlocked;
-    return null;
+    return s.deleteRefundedParentBlocked;
   }
 
   /// 批量删除：守卫校验 → 确认弹窗 → 单事务软删 → 反馈并重搜。
@@ -839,9 +852,9 @@ class _SearchPageState extends State<SearchPage> {
     final theme = Theme.of(context);
     final query = _query;
     final filterActive = query != null && !isSearchFilterEmpty(query.filter);
+    final selectableIds = _selectableIds();
     final allSelected =
-        _results.isNotEmpty &&
-        _results.every((row) => _selected.contains(row.id.toInt()));
+        selectableIds.isNotEmpty && selectableIds.every(_selected.contains);
     return PopScope(
       canPop: !_batch,
       onPopInvokedWithResult: (didPop, _) {
@@ -873,7 +886,7 @@ class _SearchPageState extends State<SearchPage> {
           actions: _batch
               ? <Widget>[
                   TextButton(
-                    onPressed: _results.isEmpty || _busy
+                    onPressed: selectableIds.isEmpty || _busy
                         ? null
                         : _toggleSelectAll,
                     child: Text(allSelected ? s.clear : s.selectAll),

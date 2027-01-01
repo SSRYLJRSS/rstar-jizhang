@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/calendar.dart';
 import 'package:rstar_flutter/src/currency.dart';
+import 'package:rstar_flutter/src/design/components/app_card.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/charts/report_charts.dart';
 import 'package:rstar_flutter/src/pages/charts/report_data.dart';
@@ -16,6 +18,7 @@ import 'package:rstar_flutter/src/pages/charts/report_period_bar.dart';
 import 'package:rstar_flutter/src/pages/charts/report_preferences.dart';
 import 'package:rstar_flutter/src/pages/charts_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
 DetailDto _detail({
   required int id,
@@ -78,11 +81,18 @@ DetailDto _detail({
 }
 
 class _FakeLoader implements ReportDataLoader {
-  _FakeLoader({this.rows = const <DetailDto>[]});
+  _FakeLoader({
+    this.rows = const <DetailDto>[],
+    this.budget,
+    this.accounts,
+    this.incomeCents = 999,
+  });
 
   final List<DetailDto> rows;
+  final BudgetsPageDto? budget;
+  final AccountsPageDto? accounts;
   final int expenseCents = 180;
-  final int incomeCents = 999;
+  final int incomeCents;
   final ReportDictionaries dictionaries = const ReportDictionaries(
     groups: <int, String>{7: '餐饮', 8: '购物'},
   );
@@ -166,18 +176,21 @@ class _FakeLoader implements ReportDataLoader {
   Future<BudgetsPageDto> loadBudgets({
     required int bookId,
     required TimeWindow window,
-  }) async => const BudgetsPageDto(
-    month: '2026-01',
-    rows: <BudgetRowDto>[],
-    totalLimitCents: 0,
-    monthSpentCents: 0,
-    hasTotalBudget: false,
-    groups: <CategoryGroupDto>[],
-    categories: <CategoryDto>[],
-  );
+  }) async =>
+      budget ??
+      const BudgetsPageDto(
+        month: '2026-01',
+        rows: <BudgetRowDto>[],
+        totalLimitCents: 0,
+        monthSpentCents: 0,
+        hasTotalBudget: false,
+        groups: <CategoryGroupDto>[],
+        categories: <CategoryDto>[],
+      );
 
   @override
   Future<AccountsPageDto> loadAccounts({required int bookId}) async =>
+      accounts ??
       const AccountsPageDto(accounts: <AccountRowDto>[], netTotalCents: 0);
 
   @override
@@ -201,13 +214,64 @@ class _FakePrefs implements ReportPreferencesSource {
   }
 }
 
-Widget _host(ChartsPage page) {
+class _FakeRustApi implements RustLibApi {
+  _FakeRustApi({this.configs = const <String, String>{}});
+
+  final Map<String, String> configs;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    switch (invocation.memberName) {
+      case #crateApiGetConfig:
+        final key = invocation.namedArguments[#key] as String;
+        return Future<String>.value(configs[key] ?? '');
+      case #crateApiSetConfig:
+        return Future<void>.value();
+      default:
+        return Future<void>.value();
+    }
+  }
+}
+
+AccountRowDto _account({int balanceCents = 12345}) => AccountRowDto(
+  id: 1,
+  name: 'Cash',
+  kind: 0,
+  balanceCents: balanceCents,
+  limitCents: 0,
+  maxLimitCents: 0,
+  cardNum: '',
+  icon: '',
+  expireDateMs: 0,
+  sharedLimitGroup: '',
+  billingDayMode: 0,
+  includeInNet: true,
+  billingDate: 0,
+  repayDate: 0,
+  repayDayType: 0,
+  hideType: 0,
+  sort: 0,
+  currencyId: 0,
+  checked: false,
+);
+
+Widget _host(ChartsPage page, {double textScale = 1.0}) {
   return MaterialApp(
     locale: const Locale('zh'),
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
     theme: buildLightTheme(),
-    home: Scaffold(body: page),
+    home: Scaffold(
+      body: textScale == 1.0
+          ? page
+          : Builder(
+              builder: (BuildContext context) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(textScale)),
+                child: page,
+              ),
+            ),
+    ),
   );
 }
 
@@ -215,6 +279,40 @@ void main() {
   setUp(() {
     TestWidgetsFlutterBinding.ensureInitialized();
   });
+
+  Future<void> pumpCharts(
+    WidgetTester tester, {
+    required _FakeLoader loader,
+    Size size = const Size(800, 4000),
+    double textScale = 1.0,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      _host(
+        ChartsPage(
+          key: UniqueKey(),
+          embedded: true,
+          loader: loader,
+          prefsSource: _FakePrefs(const ReportPreferences()),
+        ),
+        textScale: textScale,
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Finder cardOf(String title) =>
+      find.ancestor(of: find.text(title), matching: find.byType(AppCard)).first;
+
+  Finder outerRowOf(Finder target) =>
+      find.ancestor(of: target, matching: find.byType(Row)).last;
+
+  void expectRightEdge(WidgetTester tester, Finder target, double expected) {
+    expect(tester.getRect(target).right, closeTo(expected, 0.5));
+  }
 
   testWidgets('顶栏左右各 48dp、标题居中且没有齿轮', (tester) async {
     await tester.pumpWidget(
@@ -785,6 +883,311 @@ void main() {
     expect(_titleText(small), '124');
     final big = side.getTitlesWidget(2000000, meta);
     expect(_titleText(big), '2.0万');
+  });
+
+  group('F② 报表行尾右值贴右', () {
+    testWidgets('预算入口 / 支出构成 / 收入构成 / 资产构成卡头贴右', (tester) async {
+      final loader = _FakeLoader(
+        rows: <DetailDto>[
+          _detail(
+            id: 1,
+            detailType: 0,
+            amountCents: 1200,
+            groupId: 7,
+            categoryId: 71,
+            categoryName: '早餐',
+          ),
+          _detail(
+            id: 2,
+            detailType: 0,
+            amountCents: 600,
+            groupId: 8,
+            categoryId: 81,
+            categoryName: '日杂',
+          ),
+          _detail(
+            id: 3,
+            detailType: 1,
+            amountCents: 700,
+            groupId: 7,
+            categoryId: 71,
+            categoryName: '工资',
+          ),
+          _detail(
+            id: 4,
+            detailType: 1,
+            amountCents: 300,
+            groupId: 8,
+            categoryId: 81,
+            categoryName: '奖金',
+          ),
+        ],
+        incomeCents: 555,
+        accounts: AccountsPageDto(
+          accounts: <AccountRowDto>[_account()],
+          netTotalCents: 12345,
+        ),
+      );
+      await pumpCharts(tester, loader: loader);
+
+      // 预算卡无总预算：设置入口贴右（行尾保留 4dp + 箭头图标）。
+      final budgetLink = find.text('设置本月预算');
+      final budgetRow = outerRowOf(budgetLink);
+      expectRightEdge(
+        tester,
+        budgetLink,
+        tester.getRect(budgetRow).right - Tokens.s4 - Tokens.iconSm,
+      );
+
+      // 支出构成桶：金额贴右（行尾仍有 8dp + 64dp 百分比列）。
+      final bucket = find.byKey(reportBucketKey(ReportDimension.group, 7));
+      expect(bucket, findsOneWidget);
+      final bucketAmount = find.descendant(
+        of: bucket,
+        matching: find.text('12.00'),
+      );
+      final bucketRow = outerRowOf(bucketAmount);
+      expectRightEdge(
+        tester,
+        bucketAmount,
+        tester.getRect(bucketRow).right - Tokens.s8 - Tokens.s32 * 2,
+      );
+
+      // 收入构成卡头总额贴右。
+      final incomeCard = cardOf('收入构成');
+      final incomeTotal = find.descendant(
+        of: incomeCard,
+        matching: find.text('5.55'),
+      );
+      final incomeHeaderRow = outerRowOf(incomeTotal);
+      expectRightEdge(
+        tester,
+        incomeTotal,
+        tester.getRect(incomeHeaderRow).right,
+      );
+
+      // 收入构成桶金额贴右。
+      final incomeBucketAmount = find.descendant(
+        of: incomeCard,
+        matching: find.text('7.00'),
+      );
+      final incomeBucketRow = outerRowOf(incomeBucketAmount);
+      expectRightEdge(
+        tester,
+        incomeBucketAmount,
+        tester.getRect(incomeBucketRow).right,
+      );
+
+      // 资产构成卡头「查看账户」贴右（行尾保留 4dp + 箭头图标）。
+      final assetLink = find.descendant(
+        of: cardOf('资产构成'),
+        matching: find.text('查看账户'),
+      );
+      final assetRow = outerRowOf(assetLink);
+      expectRightEdge(
+        tester,
+        assetLink,
+        tester.getRect(assetRow).right - Tokens.s4 - Tokens.iconSm,
+      );
+    });
+
+    testWidgets('预算卡有总预算时剩余金额贴右', (tester) async {
+      final loader = _FakeLoader(
+        budget: const BudgetsPageDto(
+          month: '2026-01',
+          rows: <BudgetRowDto>[],
+          totalLimitCents: 500000,
+          monthSpentCents: 120000,
+          hasTotalBudget: true,
+          groups: <CategoryGroupDto>[],
+          categories: <CategoryDto>[],
+        ),
+      );
+      await pumpCharts(tester, loader: loader);
+
+      final remaining = find.text('3,800.00');
+      final headerRow = outerRowOf(remaining);
+      expectRightEdge(
+        tester,
+        remaining,
+        tester.getRect(headerRow).right - Tokens.s4 - Tokens.iconSm,
+      );
+    });
+
+    testWidgets('商家预设收款分类金额贴右，320dp/2.0x 不溢出', (tester) async {
+      RustLib.initMock(
+        api: _FakeRustApi(
+          configs: <String, String>{'ui_report_preset': 'merchant'},
+        ),
+      );
+      addTearDown(RustLib.dispose);
+      final loader = _FakeLoader(
+        rows: <DetailDto>[
+          _detail(
+            id: 1,
+            detailType: 1,
+            amountCents: 7000,
+            groupId: 7,
+            categoryId: 71,
+            categoryName: '堂食',
+          ),
+        ],
+      );
+      await pumpCharts(tester, loader: loader);
+
+      final rankCard = cardOf('收款分类');
+      final amount = find.descendant(
+        of: rankCard,
+        matching: find.text('70.00'),
+      );
+      final row = outerRowOf(amount);
+      expectRightEdge(tester, amount, tester.getRect(row).right);
+
+      // 320dp + 2.0x：长分类名与长金额都不溢出，金额仍贴右。
+      final bigLoader = _FakeLoader(
+        rows: <DetailDto>[
+          _detail(
+            id: 1,
+            detailType: 1,
+            amountCents: 1234567890,
+            groupId: 7,
+            categoryId: 71,
+            categoryName: '非常长的收款分类名称用于窄屏测试',
+          ),
+        ],
+      );
+      await pumpCharts(
+        tester,
+        loader: bigLoader,
+        size: const Size(320, 6000),
+        textScale: 2.0,
+      );
+      expect(tester.takeException(), isNull);
+      final bigRankCard = cardOf('收款分类');
+      final bigAmount = find.descendant(
+        of: bigRankCard,
+        matching: find.text('12,345,678.90'),
+      );
+      final bigRow = outerRowOf(bigAmount);
+      expectRightEdge(tester, bigAmount, tester.getRect(bigRow).right);
+    });
+
+    testWidgets('320dp/2.0x 行尾长值缩放不溢出且仍贴右', (tester) async {
+      final loader = _FakeLoader(
+        rows: <DetailDto>[
+          _detail(
+            id: 1,
+            detailType: 0,
+            amountCents: 123456789,
+            groupId: 7,
+            categoryId: 71,
+            categoryName: '非常长的支出分类名称',
+          ),
+          _detail(
+            id: 2,
+            detailType: 0,
+            amountCents: 23456789,
+            groupId: 8,
+            categoryId: 81,
+            categoryName: '日杂',
+          ),
+          _detail(
+            id: 3,
+            detailType: 1,
+            amountCents: 987654321,
+            groupId: 7,
+            categoryId: 71,
+            categoryName: '工资',
+          ),
+          _detail(
+            id: 4,
+            detailType: 1,
+            amountCents: 12345678,
+            groupId: 8,
+            categoryId: 81,
+            categoryName: '奖金',
+          ),
+        ],
+        incomeCents: 1234567890,
+        budget: const BudgetsPageDto(
+          month: '2026-01',
+          rows: <BudgetRowDto>[],
+          totalLimitCents: 98765432100,
+          monthSpentCents: 12345678900,
+          hasTotalBudget: true,
+          groups: <CategoryGroupDto>[],
+          categories: <CategoryDto>[],
+        ),
+        accounts: AccountsPageDto(
+          accounts: <AccountRowDto>[_account(balanceCents: 12345678901)],
+          netTotalCents: 12345678901,
+        ),
+      );
+      await pumpCharts(
+        tester,
+        loader: loader,
+        size: const Size(320, 6000),
+        textScale: 2.0,
+      );
+      expect(tester.takeException(), isNull);
+
+      // 预算剩余金额贴右。
+      final remaining = find.text('864,197,532.00');
+      final budgetRow = outerRowOf(remaining);
+      expectRightEdge(
+        tester,
+        remaining,
+        tester.getRect(budgetRow).right - Tokens.s4 - Tokens.iconSm,
+      );
+
+      // 支出构成桶金额贴右。
+      final bucket = find.byKey(reportBucketKey(ReportDimension.group, 7));
+      final bucketAmount = find.descendant(
+        of: bucket,
+        matching: find.text('1,234,567.89'),
+      );
+      final bucketRow = outerRowOf(bucketAmount);
+      expectRightEdge(
+        tester,
+        bucketAmount,
+        tester.getRect(bucketRow).right - Tokens.s8 - Tokens.s32 * 2,
+      );
+
+      // 收入构成卡头总额与桶金额贴右。
+      final incomeCard = cardOf('收入构成');
+      final incomeTotal = find.descendant(
+        of: incomeCard,
+        matching: find.text('12,345,678.90'),
+      );
+      final incomeHeaderRow = outerRowOf(incomeTotal);
+      expectRightEdge(
+        tester,
+        incomeTotal,
+        tester.getRect(incomeHeaderRow).right,
+      );
+      final incomeBucketAmount = find.descendant(
+        of: incomeCard,
+        matching: find.text('9,876,543.21'),
+      );
+      final incomeBucketRow = outerRowOf(incomeBucketAmount);
+      expectRightEdge(
+        tester,
+        incomeBucketAmount,
+        tester.getRect(incomeBucketRow).right,
+      );
+
+      // 资产构成卡头「查看账户」贴右。
+      final assetLink = find.descendant(
+        of: cardOf('资产构成'),
+        matching: find.text('查看账户'),
+      );
+      final assetRow = outerRowOf(assetLink);
+      expectRightEdge(
+        tester,
+        assetLink,
+        tester.getRect(assetRow).right - Tokens.s4 - Tokens.iconSm,
+      );
+    });
   });
 }
 
