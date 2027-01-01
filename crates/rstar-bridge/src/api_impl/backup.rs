@@ -414,7 +414,7 @@ pub(crate) fn rstar_paths(
 /// 读取当前照片代的全部文件（无照片子系统时为空）。
 pub(crate) fn current_photos(
     photo_root: &std::path::Path,
-) -> Result<Vec<(String, Vec<u8>)>, BridgeError> {
+) -> Result<Vec<(String, std::path::PathBuf)>, BridgeError> {
     let current = photo_root.join("CURRENT");
     if !current.is_file() {
         return Ok(Vec::new());
@@ -444,7 +444,7 @@ pub(crate) fn current_photos(
 pub(crate) fn collect_photo_files(
     base: &std::path::Path,
     dir: &std::path::Path,
-    out: &mut Vec<(String, Vec<u8>)>,
+    out: &mut Vec<(String, std::path::PathBuf)>,
 ) -> Result<(), BridgeError> {
     let read = std::fs::read_dir(dir).map_err(|e| BridgeError {
         message: format!("读取照片目录失败: {e}"),
@@ -482,21 +482,25 @@ pub(crate) fn collect_photo_files(
                 message: "照片标识非法".into(),
             });
         }
-        let bytes = std::fs::read(entry.path()).map_err(|e| BridgeError {
-            message: format!("读取照片失败: {e}"),
-        })?;
-        out.push((key, bytes));
+        out.push((key, entry.path()));
     }
     Ok(())
 }
 
 pub(crate) fn normalize_rule_error_message(message: String) -> BridgeError {
-    const CODES: [&str; 5] = [
+    const CODES: [&str; 12] = [
         "rules_backup_too_large",
         "rules_backup_too_many",
         "rules_backup_entry_invalid",
         "rules_backup_corrupt",
         "rules_target_changed",
+        "backup_too_many_photos",
+        "backup_package_too_many_entries",
+        "backup_photo_too_large",
+        "backup_db_too_large",
+        "backup_manifest_too_large",
+        "backup_compression_ratio",
+        "backup_package_overflow",
     ];
     for code in CODES {
         if message.contains(code) {
@@ -525,7 +529,7 @@ pub(crate) fn rule_slot_error(code: &str) -> BridgeError {
 pub(crate) fn read_managed_file_for_backup(
     path: &std::path::Path,
     limit: u64,
-) -> Result<Option<Vec<u8>>, BridgeError> {
+) -> Result<Option<(std::path::PathBuf, u64)>, BridgeError> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -537,32 +541,25 @@ pub(crate) fn read_managed_file_for_backup(
     if meta.len() > limit {
         return Err(rule_slot_error("rules_backup_too_large"));
     }
-    let mut f =
-        std::fs::File::open(path).map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
+    let f = std::fs::File::open(path).map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
     let before = f
         .metadata()
         .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
     if !before.is_file() {
         return Err(rule_slot_error("rules_backup_entry_invalid"));
     }
-    use std::io::Read as _;
-    let mut bytes = Vec::new();
-    (&mut f)
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
-    if bytes.len() as u64 > limit {
+    if before.len() > limit {
         return Err(rule_slot_error("rules_backup_too_large"));
     }
-    if before.len() != meta.len() || before.len() != bytes.len() as u64 {
+    if before.len() != meta.len() {
         return Err(rule_slot_error("rules_backup_entry_invalid"));
     }
     let after = std::fs::symlink_metadata(path)
         .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
-    if after.file_type().is_symlink() || !after.is_file() || after.len() != bytes.len() as u64 {
+    if after.file_type().is_symlink() || !after.is_file() || after.len() != before.len() {
         return Err(rule_slot_error("rules_backup_entry_invalid"));
     }
-    Ok(Some(bytes))
+    Ok(Some((path.to_path_buf(), before.len())))
 }
 
 pub(crate) fn collect_rules_for_backup(
@@ -575,13 +572,13 @@ pub(crate) fn collect_rules_for_backup(
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(BackupRules {
-                override_bytes: None,
+                override_path: None,
                 subscriptions: Vec::new(),
             })
         }
         Err(_) => return Err(rule_slot_error("rules_backup_entry_invalid")),
     }
-    let override_bytes = read_managed_file_for_backup(
+    let override_file = read_managed_file_for_backup(
         &rules_dir.join("auto_overrides.ini"),
         rstar_storage::backup_package::MAX_RULE_OVERRIDE_BYTES,
     )?;
@@ -613,23 +610,23 @@ pub(crate) fn collect_rules_for_backup(
         return Err(rule_slot_error("rules_backup_too_many"));
     }
     let mut subscriptions = Vec::with_capacity(names.len());
-    let mut total = override_bytes.as_ref().map(|b| b.len() as u64).unwrap_or(0);
+    let mut total = override_file.as_ref().map(|(_, size)| *size).unwrap_or(0);
     for name in names {
-        let bytes = read_managed_file_for_backup(
+        let (path, size) = read_managed_file_for_backup(
             &subs_dir.join(&name),
             rstar_storage::backup_package::MAX_RULE_SUB_BYTES,
         )?
         .ok_or_else(|| rule_slot_error("rules_backup_entry_invalid"))?;
         total = total
-            .checked_add(bytes.len() as u64)
+            .checked_add(size)
             .ok_or_else(|| rule_slot_error("rules_backup_too_large"))?;
         if total > rstar_storage::backup_package::MAX_RULES_TOTAL_BYTES {
             return Err(rule_slot_error("rules_backup_too_large"));
         }
-        subscriptions.push((name, bytes));
+        subscriptions.push((name, path));
     }
     Ok(BackupRules {
-        override_bytes,
+        override_path: override_file.map(|(path, _)| path),
         subscriptions,
     })
 }
@@ -645,12 +642,12 @@ pub(crate) fn create_rstar_backup(
     // 整段持读门：恢复写门期间被拒，备份持门期间恢复 enter 失败。
     let _recovery = crate::recovery_gate::try_read()?;
     let (db_path, _staging, photo_root) = rstar_paths()?;
-    with_conn_locked(|conn| {
+    let referenced_photos = with_conn_locked(|conn| {
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         if let Some(files_dir) = photo_root.parent() {
             let _ = crate::panel_photo::reclaim_orphan_panel_photos(conn, files_dir, now_ms);
         }
-        Ok(())
+        rstar_storage::photo_sync::backup_photo_keys(conn)
     })?;
     let photos = current_photos(&photo_root)?;
     let files_dir = db_path.parent().ok_or_else(|| BridgeError {
@@ -661,28 +658,31 @@ pub(crate) fn create_rstar_backup(
     std::fs::create_dir_all(&dest_dir).map_err(|e| BridgeError {
         message: format!("创建备份目录失败: {e}"),
     })?;
-    let name = format!("rstar-backup-{}.rstar", now_filename());
+    let stamp = rstar_storage::backup::filename_stamp(now_ms);
+    let name = rstar_storage::backup::unique_backup_name(
+        &dest_dir,
+        &format!("rstar-backup-{stamp}"),
+        "rstar",
+    );
     let dest = dest_dir.join(&name);
-    let inputs: Vec<rstar_storage::backup_package::PhotoInput<'_>> = photos
-        .iter()
-        .map(|(key, bytes)| rstar_storage::backup_package::PhotoInput {
-            key: key.as_str(),
-            bytes: bytes.as_slice(),
-        })
+    let inputs: Vec<rstar_storage::backup_package::PhotoInput> = photos
+        .into_iter()
+        .filter(|(key, _)| referenced_photos.contains(key))
+        .map(|(key, path)| rstar_storage::backup_package::PhotoInput { key, path })
         .collect();
-    let sub_inputs: Vec<rstar_storage::backup_package::RuleSubscriptionInput<'_>> = rules
+    let sub_inputs: Vec<rstar_storage::backup_package::RuleSubscriptionInput> = rules
         .subscriptions
-        .iter()
+        .into_iter()
         .map(
-            |(name, bytes)| rstar_storage::backup_package::RuleSubscriptionInput {
-                file_name: name.as_str(),
-                bytes: bytes.as_slice(),
+            |(file_name, path)| rstar_storage::backup_package::RuleSubscriptionInput {
+                file_name,
+                path,
             },
         )
         .collect();
     let rule_input = rstar_storage::backup_package::RuleInput {
-        override_bytes: rules.override_bytes.as_deref(),
-        subscriptions: &sub_inputs,
+        override_path: rules.override_path,
+        subscriptions: sub_inputs,
     };
     let written = rstar_storage::backup_package::write_package(
         &db_path,
@@ -707,6 +707,60 @@ pub(crate) fn create_rstar_backup(
         rule_override_included: written.manifest.rule_override.is_some(),
         rule_subscription_count: i64::try_from(written.manifest.rule_subscription_count())
             .unwrap_or(i64::MAX),
+    })
+}
+
+/// 估算下一次 `.rstar` 备份的磁盘空间需求；只读元数据，不生成临时文件。
+pub(crate) fn estimate_rstar_backup() -> Result<RstarBackupEstimateDto, BridgeError> {
+    let _recovery = crate::recovery_gate::try_read()?;
+    let (db_path, _staging, photo_root) = rstar_paths()?;
+    let referenced_photos = with_conn_locked(rstar_storage::photo_sync::backup_photo_keys)?;
+    let photos = current_photos(&photo_root)?;
+    let files_dir = db_path.parent().ok_or_else(|| BridgeError {
+        message: "主库路径缺少父目录".into(),
+    })?;
+    let rules = collect_rules_for_backup(&files_dir.join("rules"))?;
+    let mut db_bytes = std::fs::metadata(&db_path).map_err(StorageError::Io)?.len();
+    let mut wal_path = db_path.as_os_str().to_os_string();
+    wal_path.push("-wal");
+    if let Ok(meta) = std::fs::metadata(std::path::PathBuf::from(wal_path)) {
+        db_bytes = db_bytes
+            .checked_add(meta.len())
+            .ok_or_else(|| BridgeError {
+                message: "backup_package_overflow: 源库大小为负或溢出".into(),
+            })?;
+    }
+    let photo_inputs: Vec<rstar_storage::backup_package::PhotoInput> = photos
+        .into_iter()
+        .filter(|(key, _)| referenced_photos.contains(key))
+        .map(|(key, path)| rstar_storage::backup_package::PhotoInput { key, path })
+        .collect();
+    let sub_inputs: Vec<rstar_storage::backup_package::RuleSubscriptionInput> = rules
+        .subscriptions
+        .into_iter()
+        .map(
+            |(file_name, path)| rstar_storage::backup_package::RuleSubscriptionInput {
+                file_name,
+                path,
+            },
+        )
+        .collect();
+    let rule_input = rstar_storage::backup_package::RuleInput {
+        override_path: rules.override_path,
+        subscriptions: sub_inputs,
+    };
+    let estimate =
+        rstar_storage::backup_package::estimate_package_size(db_bytes, &photo_inputs, &rule_input)
+            .map_err(map_rstar_error)?;
+    let to_i64 = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+    Ok(RstarBackupEstimateDto {
+        db_bytes: to_i64(estimate.db_bytes),
+        photo_bytes: to_i64(estimate.photo_bytes),
+        rules_bytes: to_i64(estimate.rules_bytes),
+        photo_count: i64::try_from(estimate.photo_count).unwrap_or(i64::MAX),
+        estimated_package_bytes: to_i64(estimate.estimated_package_bytes),
+        scratch_bytes: to_i64(estimate.scratch_bytes),
+        required_free_bytes: to_i64(estimate.required_free_bytes),
     })
 }
 

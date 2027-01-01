@@ -258,6 +258,16 @@ pub fn referenced_keys(conn: &Connection) -> Result<BTreeMap<String, i64>, Stora
     Ok(refs)
 }
 
+/// 本地 `.rstar` 备份的照片引用键集合：明细 `img_json` + 成员 `avatar_path`
+/// （均含软删行）。
+///
+/// 只供本地 `.rstar` 采集；共享云端 `photos/` 的 [`scan_photo_refs`] 仍只按
+/// 明细 `img_json` 扫描，保持 `rstar-photo-manifest/v1` 兼容。
+pub fn backup_photo_keys(conn: &Connection) -> Result<BTreeSet<String>, StorageError> {
+    let (refs, _legacy) = collect_all_refs(conn)?;
+    Ok(refs.into_keys().collect())
+}
+
 fn collect_refs(
     conn: &Connection,
 ) -> Result<(BTreeMap<String, i64>, BTreeSet<String>), StorageError> {
@@ -1994,6 +2004,43 @@ mod tests {
         assert!(gone.missing);
         assert!(gone.sha256.is_empty());
         assert_eq!(scan.key_set_sha256.len(), 64);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn backup_photo_keys_includes_avatars_but_cloud_scan_stays_details_only() {
+        let conn = crate::testutil::seeded_conn();
+        let (root, photos) = setup_photo_root("backup-avatar");
+        let book_a = insert_book(&conn, "A");
+        let dir_a = photos.join(format!("book_{book_a}"));
+        write_photo(&dir_a, "detail.jpg");
+        write_photo(&dir_a, "avatar.png");
+        insert_detail_with_photos(
+            &conn,
+            book_a,
+            &format!(r#"{{"s":["book_{book_a}/detail.jpg"]}}"#),
+        );
+        MemberRepo::new(&conn)
+            .insert(&Member {
+                book_id: book_a,
+                name: "头像成员".into(),
+                avatar_path: Some(format!("rstar-photos/book_{book_a}/avatar.png")),
+                ..Default::default()
+            })
+            .unwrap();
+
+        let backup = backup_photo_keys(&conn).unwrap();
+        assert!(backup.contains(&format!("book_{book_a}/detail.jpg")));
+        assert!(
+            backup.contains(&format!("book_{book_a}/avatar.png")),
+            "本地 .rstar 必须包含成员头像"
+        );
+
+        // 共享云端 photos/ 仍只扫明细 img_json，不扩头像、不触发 v2 manifest。
+        let scan = scan_photo_refs(&conn, &root).unwrap();
+        assert_eq!(scan.photos.len(), 1);
+        assert_eq!(scan.photos[0].key, format!("book_{book_a}/detail.jpg"));
+        assert!(!scan.photos.iter().any(|p| p.key.contains("avatar")));
         std::fs::remove_dir_all(&root).ok();
     }
 

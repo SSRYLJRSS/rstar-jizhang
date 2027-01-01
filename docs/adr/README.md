@@ -106,6 +106,7 @@
 | [0107](ADR-0107-unified-ledger-package.md) | 统一账单导入导出包 `ledger-package-v1` 与转换 Skill 2.0.0 契约：单入口按类型分流、6 步校验与固定错误码、`kind="import"` 零 NULL 容错与 `export` 严格隔离、导出阻断、账户同事务与旧 API 保留、四重防改账与同步节奏 | 已批准 / 生效（owner 2026-12-27 批准公共边界与规划 v2 方向，含保留旧图片 API） |
 | [0108](ADR-0108-rule-pack-v2-single-runtime-and-p1-package-guard.md) | App 停止 v1 规则运行时、顶层 `schema` 优先、全 App P1 包名护栏、100/512 上限与历史 v1 资产冻结隔离 | 已接受（owner 2026-12-29 确认规划 v16） |
 | [0109](ADR-0109-pending-reimburse-suspended-balance.md) | 待报销支出彻底挂账（Q2 方案 B）：`detail_type=0 AND bx_state=1` 不扣余额/不进账本，确认报销或改回普通时同事务按 `recalc_sql` 重算；退款与待报销双向互斥；v1.91 存量经幂等 `reconcile_pending_reimburse_balances` 首开/恢复对账（不改期初、不升 schema）；「去记一笔」直达待报销入口（修订 ADR-0039 D3 余额条款） | 已接受（owner 拍板 Q2 方案 B；已实施） |
+| [0110](ADR-0110-backup-streaming-limits-and-exclusions.md) | `.rstar` 备份流式写包（路径输入/64 KiB 缓冲/`manifest.json` 后置与按名定位）与扩限（20,000 图/20,200 条目/分域上限/压缩比防炸弹）、`configs` 凭据/隐私/运行态排除与恢复保留本机值、本地 `.rstar` 含成员头像而共享 `photos/` v1 不变、同秒文件名 `-N` 不覆盖 | 已批准 / 生效（owner 2027-01-01 拍板备份升级方案，本批实施） |
 
 ## 新增 ADR 的最小格式
 

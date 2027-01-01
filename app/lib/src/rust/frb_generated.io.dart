@@ -862,6 +862,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RstarBackupDto dco_decode_rstar_backup_dto(dynamic raw);
 
   @protected
+  RstarBackupEstimateDto dco_decode_rstar_backup_estimate_dto(dynamic raw);
+
+  @protected
   RstarRestorePreviewDto dco_decode_rstar_restore_preview_dto(dynamic raw);
 
   @protected
@@ -2025,6 +2028,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RstarBackupDto sse_decode_rstar_backup_dto(SseDeserializer deserializer);
+
+  @protected
+  RstarBackupEstimateDto sse_decode_rstar_backup_estimate_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RstarRestorePreviewDto sse_decode_rstar_restore_preview_dto(
@@ -3497,6 +3505,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_rstar_backup_dto(
     RstarBackupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rstar_backup_estimate_dto(
+    RstarBackupEstimateDto self,
     SseSerializer serializer,
   );
 

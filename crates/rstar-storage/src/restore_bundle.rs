@@ -954,7 +954,7 @@ where
     try_pre!(backup::validate_snapshot(&staged_db));
     // 本机会话快照：恢复只认本机授权，旧包/外来包里的云凭据不生效。
     let local_credentials = match slot.as_ref() {
-        Some(conn) => try_pre!(backup::capture_cloud_credentials(conn)),
+        Some(conn) => try_pre!(backup::capture_excluded_configs(conn)),
         None => Vec::new(),
     };
 
@@ -1186,7 +1186,7 @@ where
     }) {
         Ok(conn) => {
             // 恢复后清掉包内可能夹带的外来授权，再写回本机会话。
-            if let Err(e) = backup::restore_local_cloud_credentials(&conn, &local_credentials) {
+            if let Err(e) = backup::restore_excluded_configs(&conn, &local_credentials) {
                 let _ = fs::remove_file(db_path);
                 if had_old_db {
                     let _ = fs::rename(&rollback, db_path);
@@ -3662,9 +3662,20 @@ mod tests {
 
     fn build_package(dir: &Path, b_db: &Path, photos: &[(&str, &[u8])]) -> PathBuf {
         let out = dir.join("backup.rstar");
-        let inputs: Vec<PhotoInput<'_>> = photos
+        let _ = fs::remove_file(&out);
+        let photo_dir = dir.join("photo-inputs");
+        fs::create_dir_all(&photo_dir).unwrap();
+        let inputs: Vec<PhotoInput> = photos
             .iter()
-            .map(|(k, b)| PhotoInput { key: k, bytes: b })
+            .enumerate()
+            .map(|(i, (k, b))| {
+                let path = photo_dir.join(format!("{i}.bin"));
+                fs::write(&path, b).unwrap();
+                PhotoInput {
+                    key: (*k).to_string(),
+                    path,
+                }
+            })
             .collect();
         write_package(
             b_db,
@@ -4336,9 +4347,24 @@ mod tests {
                 [],
             )
             .unwrap();
+            conn.execute_batch(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('network_enabled', '0');
+                 INSERT OR REPLACE INTO configs(key, value) VALUES ('backup_last_ms', '111');
+                 INSERT OR REPLACE INTO configs(key, value) VALUES ('alipan_auto', 'local-auto');",
+            )
+            .unwrap();
         }
         let b_db = dir.path().join("b.db");
         make_db(&b_db, 9, 2500, 0);
+        {
+            let conn = Connection::open(&b_db).unwrap();
+            conn.execute_batch(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('network_enabled', '1');
+                 INSERT OR REPLACE INTO configs(key, value) VALUES ('backup_last_ms', '999');
+                 INSERT OR REPLACE INTO configs(key, value) VALUES ('alipan_auto', '1');",
+            )
+            .unwrap();
+        }
         let pkg = build_package(dir.path(), &b_db, &[]);
         let preview = inspect_bundle(
             &pkg,
@@ -4378,6 +4404,15 @@ mod tests {
             .unwrap();
         assert_eq!(bundle, "{\"refresh\":\"LOCAL_BUNDLE\"}");
         assert_eq!(drive, "LOCAL_DRIVE");
+        let local_only = |key: &str| -> Option<String> {
+            conn.query_row("SELECT value FROM configs WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .ok()
+        };
+        assert_eq!(local_only("network_enabled").as_deref(), Some("0"));
+        assert_eq!(local_only("backup_last_ms").as_deref(), Some("111"));
+        assert_eq!(local_only("alipan_auto").as_deref(), Some("1"));
     }
 
     #[test]
@@ -4471,16 +4506,28 @@ mod tests {
         subs: &[(&str, &[u8])],
     ) -> PathBuf {
         let out = dir.join(name);
-        let inputs: Vec<backup_package::RuleSubscriptionInput<'_>> = subs
+        let _ = fs::remove_file(&out);
+        let input_dir = dir.join(format!("{name}.inputs"));
+        fs::create_dir_all(input_dir.join("subs")).unwrap();
+        let override_path = ov.map(|bytes| {
+            let path = input_dir.join("auto_overrides.ini");
+            fs::write(&path, bytes).unwrap();
+            path
+        });
+        let inputs: Vec<backup_package::RuleSubscriptionInput> = subs
             .iter()
-            .map(|(n, b)| backup_package::RuleSubscriptionInput {
-                file_name: n,
-                bytes: b,
+            .map(|(n, b)| {
+                let path = input_dir.join("subs").join(n);
+                fs::write(&path, b).unwrap();
+                backup_package::RuleSubscriptionInput {
+                    file_name: (*n).to_string(),
+                    path,
+                }
             })
             .collect();
         let input = backup_package::RuleInput {
-            override_bytes: ov,
-            subscriptions: &inputs,
+            override_path,
+            subscriptions: inputs,
         };
         write_package(b_db, &[], &input, &out, Some(PW), 1_700_000_500_000).unwrap();
         out

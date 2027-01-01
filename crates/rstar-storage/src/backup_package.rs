@@ -3,10 +3,12 @@
 //! 格式（ADR-0039 批准记录 / `02-backup-restore.md` B1）：
 //! - 标准 WinZip AES-256（AE-2）ZIP，不是 ZipCrypto、普通 ZIP 或自定义字节串；
 //! - 每个条目独立随机盐/认证码；条目名在中央目录可见（只放受控名）；
-//! - 条目固定为 `manifest.txt`、`db.sqlite`、`photos/NNNNNNNN.bin`；
+//! - 条目固定为 `db.sqlite`、`photos/NNNNNNNN.bin`、受管规则与末尾 `manifest.json`；
 //! - manifest 自身也加密，记录版本、创建时间、DB/照片的字节数与 SHA-256；
-//! - 写包前先把源库 `VACUUM INTO` 私有副本，删除 `alipan_` 前缀配置，再
-//!   `VACUUM INTO` 干净文件；不把 token/secret/verifier 带进包。
+//! - 写包前先把源库 `VACUUM INTO` 私有副本，按共享排除清单删除本机凭据/隐私/
+//!   运行态配置，再 `VACUUM INTO` 干净文件；
+//! - 照片/规则输入为磁盘路径，数据以 64 KiB 缓冲流式写入并同步算 SHA-256；
+//! - 读包按中央目录条目名定位 manifest（兼容旧包 `manifest.txt` 与前置布局）。
 //!
 //! 本模块只做容器读写与验证，不接恢复按钮、不改主库（B2 再接）。
 //! 所有错误信息只含条目名/校验类别，不含业务内容或口令。
@@ -20,6 +22,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
+use zip::write::FileOptions;
+#[cfg(test)]
 use zip::write::SimpleFileOptions;
 use zip::{AesMode, CompressionMethod, ZipArchive, ZipWriter};
 
@@ -33,24 +37,30 @@ pub const PACKAGE_VERSION_PLAIN: u32 = 2;
 pub const PACKAGE_VERSION_RULES: u32 = 3;
 /// ADR-0082：明文规则容器版本（manifest 必填 `encryption=none`）。
 pub const PACKAGE_VERSION_RULES_PLAIN: u32 = 4;
-/// manifest 条目名。
-pub const MANIFEST_ENTRY: &str = "manifest.txt";
+/// 新包 manifest 条目名（最后写入，按中央目录条目名定位）。
+pub const MANIFEST_ENTRY: &str = "manifest.json";
+/// 旧包 manifest 条目名（只读兼容，允许位于任意条目序号）。
+pub const LEGACY_MANIFEST_ENTRY: &str = "manifest.txt";
 /// DB 条目名。
 pub const DB_ENTRY: &str = "db.sqlite";
 /// 用户覆盖文件条目名（fixed）。
 pub const RULE_OVERRIDE_ENTRY: &str = "rules/auto_overrides.ini";
 /// 订阅条目目录前缀。
 pub const RULE_SUBSCRIPTIONS_PREFIX: &str = "rules/subscriptions/";
-/// manifest 最大字节数（防御异常输入）。
-pub const MAX_MANIFEST_BYTES: u64 = 1 << 20;
+/// manifest 最大字节数（含 20,000 张照片键的文本清单仍须留余量）。
+pub const MAX_MANIFEST_BYTES: u64 = 8 << 20;
 /// DB 最大字节数（与 B1 的展开上限一致；超出拒绝）。
 pub const MAX_DB_BYTES: u64 = 512 << 20;
 /// 单张照片最大字节数。
 pub const MAX_PHOTO_BYTES: u64 = 64 << 20;
 /// 照片数量上限。
-pub const MAX_PHOTOS: usize = 1000;
-/// 解包总字节数上限（DB + 照片 + 规则）。
-pub const MAX_TOTAL_BYTES: u64 = 1024 << 20;
+pub const MAX_PHOTOS: usize = 20_000;
+/// ZIP 条目数量上限（manifest + DB + 照片 + override + 订阅，留规则/未来余量）。
+pub const MAX_PACKAGE_ENTRIES: usize = 20_200;
+/// 压缩比检查的最小解压体积；小条目压缩比无统计意义。
+pub const RATIO_CHECK_MIN_BYTES: u64 = 64 * 1024;
+/// 解压后超过 `RATIO_CHECK_MIN_BYTES` 的条目允许的最大压缩比。
+pub const MAX_COMPRESSION_RATIO: u64 = 100;
 /// 口令最短长度（字符数；B1 要求强口令，UI 还要二次确认）。
 pub const MIN_PASSWORD_CHARS: usize = 8;
 /// `auto_overrides.ini` 大小上限（ADR-0082）。
@@ -61,17 +71,32 @@ pub const MAX_RULE_SUB_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_RULE_SUBSCRIPTIONS: usize = 64;
 /// 受管规则总字节上限（override + 全部订阅，ADR-0082）。
 pub const MAX_RULES_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
-/// ZIP 条目数量上限（manifest + DB + 照片 + override + 订阅）。
-pub const MAX_PACKAGE_ENTRIES: usize = MAX_PHOTOS + 2 + 1 + MAX_RULE_SUBSCRIPTIONS;
+/// 稳定错误码：照片数量超限。
+pub const ERR_TOO_MANY_PHOTOS: &str = "backup_too_many_photos";
+/// 稳定错误码：ZIP 条目数量超限。
+pub const ERR_TOO_MANY_ENTRIES: &str = "backup_package_too_many_entries";
+/// 稳定错误码：单张照片超过上限。
+pub const ERR_PHOTO_TOO_LARGE: &str = "backup_photo_too_large";
+/// 稳定错误码：DB 超过上限。
+pub const ERR_DB_TOO_LARGE: &str = "backup_db_too_large";
+/// 稳定错误码：manifest 超过上限。
+pub const ERR_MANIFEST_TOO_LARGE: &str = "backup_manifest_too_large";
+/// 稳定错误码：条目解压大小与 manifest 不符或异常压缩比。
+pub const ERR_COMPRESSION_RATIO: &str = "backup_compression_ratio";
+/// 稳定错误码：包体积/汇总值溢出。
+pub const ERR_PACKAGE_OVERFLOW: &str = "backup_package_overflow";
+/// 写前磁盘空间估算额外预留（临时文件/文件系统波动/解包余量）。
+pub const FREE_SPACE_MARGIN_BYTES: u64 = 64 << 20;
 
 /// 写入包时的一张照片：`key` 是调用方的逻辑标识（可含路径/业务名），只写入
-/// **加密的 manifest**；ZIP 条目名固定为 `photos/NNNNNNNN.bin`。
-#[derive(Debug, Clone, Copy)]
-pub struct PhotoInput<'a> {
+/// **加密的 manifest**；ZIP 条目名固定为 `photos/NNNNNNNN.bin`。`path` 指向
+/// 磁盘上的原始文件，写包时流式读取，不整体载入内存。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoInput {
     /// 逻辑标识（同一包内唯一；不得含控制字符）
-    pub key: &'a str,
-    /// 原始字节（本模块不校验图片格式，只校验大小/哈希）
-    pub bytes: &'a [u8],
+    pub key: String,
+    /// 原始文件路径（本模块不校验图片格式，只校验大小/哈希）
+    pub path: PathBuf,
 }
 
 /// manifest 中的一张照片。
@@ -88,31 +113,94 @@ pub struct PhotoEntry {
 }
 
 /// 写入包时的一个受管订阅文件：`file_name` 必须是 `<64hex>.json`。
-#[derive(Debug, Clone, Copy)]
-pub struct RuleSubscriptionInput<'a> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleSubscriptionInput {
     /// 订阅 wrapper 文件名（`<64 位小写 hex>.json`）
-    pub file_name: &'a str,
-    /// 原始 wrapper 字节（原样写入，不重写 JSON）
-    pub bytes: &'a [u8],
+    pub file_name: String,
+    /// wrapper 原始文件路径（原样流式写入，不重写 JSON）
+    pub path: PathBuf,
 }
 
 /// 写入包时的受管规则输入（ADR-0082）。
-#[derive(Debug, Clone, Copy)]
-pub struct RuleInput<'a> {
-    /// `auto_overrides.ini` 原始字节；不存在为 None
-    pub override_bytes: Option<&'a [u8]>,
-    /// 受管订阅 wrapper 原始字节列表
-    pub subscriptions: &'a [RuleSubscriptionInput<'a>],
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuleInput {
+    /// `auto_overrides.ini` 原始文件路径；不存在为 None
+    pub override_path: Option<PathBuf>,
+    /// 受管订阅 wrapper 原始文件列表
+    pub subscriptions: Vec<RuleSubscriptionInput>,
 }
 
-impl<'a> RuleInput<'a> {
+impl RuleInput {
     /// 空规则集合（旧 v1/v2 调用或测试用）。
-    pub const fn empty() -> Self {
+    pub fn empty() -> Self {
         RuleInput {
-            override_bytes: None,
-            subscriptions: &[],
+            override_path: None,
+            subscriptions: Vec::new(),
         }
     }
+}
+
+/// 写前空间估算：只校验路径元数据与域上限，不读文件内容、不创建任何文件。
+///
+/// 超限返回与 [`write_package`] 相同的稳定错误码（`backup_db_too_large`、
+/// `backup_photo_too_large`、`backup_too_many_photos`、`rules_backup_*` 等）。
+pub fn estimate_package_size(
+    db_bytes: u64,
+    photos: &[PhotoInput],
+    rules: &RuleInput,
+) -> Result<PackageSizeEstimate, StorageError> {
+    validate_db_size(db_bytes)?;
+    let photo_sizes = validate_photos(photos)?;
+    let validated_rules = validate_rule_inputs(rules)?;
+    let overflow = || StorageError::Invalid(format!("{ERR_PACKAGE_OVERFLOW}: 空间估算溢出"));
+    let photo_bytes = photo_sizes
+        .iter()
+        .try_fold(0u64, |acc, size| acc.checked_add(*size))
+        .ok_or_else(overflow)?;
+    let mut rules_bytes = validated_rules
+        .override_file
+        .as_ref()
+        .map(|(_, _, size)| *size)
+        .unwrap_or(0);
+    for (_, _, size) in &validated_rules.subscriptions {
+        rules_bytes = rules_bytes.checked_add(*size).ok_or_else(overflow)?;
+    }
+    let raw_bytes = db_bytes
+        .checked_add(photo_bytes)
+        .and_then(|v| v.checked_add(rules_bytes))
+        .ok_or_else(overflow)?;
+    let rule_entries =
+        usize::from(validated_rules.override_file.is_some()) + validated_rules.subscriptions.len();
+    let entry_count = 2usize
+        .checked_add(photos.len())
+        .and_then(|v| v.checked_add(rule_entries))
+        .ok_or_else(overflow)?;
+    let entry_count_u64 = u64::try_from(entry_count).map_err(|_| overflow())?;
+    let photo_count_u64 = u64::try_from(photos.len()).map_err(|_| overflow())?;
+    let rule_count_u64 = u64::try_from(rule_entries).map_err(|_| overflow())?;
+    let manifest_estimate = 2048u64
+        .checked_add(photo_count_u64.checked_mul(400).ok_or_else(overflow)?)
+        .and_then(|v| v.checked_add(rule_count_u64.checked_mul(256)?))
+        .ok_or_else(overflow)?;
+    let zip_overhead = entry_count_u64.checked_mul(512).ok_or_else(overflow)?;
+    let estimated_package_bytes = raw_bytes
+        .checked_add(zip_overhead)
+        .and_then(|v| v.checked_add(manifest_estimate))
+        .ok_or_else(overflow)?;
+    let scratch_bytes = db_bytes.checked_mul(2).ok_or_else(overflow)?;
+    let required_free_bytes = estimated_package_bytes
+        .checked_add(scratch_bytes)
+        .and_then(|v| v.checked_add(FREE_SPACE_MARGIN_BYTES))
+        .ok_or_else(overflow)?;
+    Ok(PackageSizeEstimate {
+        db_bytes,
+        photo_bytes,
+        rules_bytes,
+        photo_count: photos.len(),
+        estimated_package_bytes,
+        scratch_bytes,
+        required_free_bytes,
+    })
 }
 
 /// manifest 中的一条规则条目（override 或订阅）。
@@ -204,6 +292,25 @@ pub struct WrittenPackage {
     pub manifest: PackageManifest,
 }
 
+/// 写前 `.rstar` 空间估算（只读路径元数据，不读文件内容）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageSizeEstimate {
+    /// 源 DB 字节数
+    pub db_bytes: u64,
+    /// 将入包照片字节数
+    pub photo_bytes: u64,
+    /// 将入包规则字节数
+    pub rules_bytes: u64,
+    /// 将入包照片数
+    pub photo_count: usize,
+    /// 包文件保守估算（未压缩源数据 + ZIP 条目开销 + manifest 估算）
+    pub estimated_package_bytes: u64,
+    /// 同目录临时副本峰值（两份 DB 清洗副本）
+    pub scratch_bytes: u64,
+    /// 建议可用空间下限（包估算 + 临时副本 + 64 MiB 余量）
+    pub required_free_bytes: u64,
+}
+
 /// 临时目录守卫：成功/失败都清理（不清理用户源文件）。
 struct Scratch(PathBuf);
 
@@ -227,12 +334,13 @@ fn scratch_dir(near: &Path) -> Result<Scratch, StorageError> {
 /// 生成便携包。`source_db` 只读打开，所有清洗都在临时副本上完成。
 ///
 /// 按 `password` 选择版本：`Some` → v3（AES-256），`None` → v4（明文）；
-/// 不再生成 v1/v2。规则由调用方以同一份字节传入，manifest/ZIP 同源。
-/// `out` 必须位于可写目录；写入先落同目录临时文件，`sync_all` 后 rename。
+/// 不再生成 v1/v2。DB、照片与规则均从磁盘路径以 64 KiB 缓冲流式写入，
+/// 边写边算大小与 SHA-256；`manifest.json` 最后写入。
+/// `out` 必须位于可写目录；写入先落同目录临时文件，sync 后以不覆盖方式落盘。
 pub fn write_package(
     source_db: &Path,
-    photos: &[PhotoInput<'_>],
-    rules: &RuleInput<'_>,
+    photos: &[PhotoInput],
+    rules: &RuleInput,
     out: &Path,
     password: Option<&str>,
     created_ms: i64,
@@ -240,8 +348,11 @@ pub fn write_package(
     if let Some(password) = password {
         validate_password(password)?;
     }
-    validate_photos(photos)?;
-    let (override_entry, subscription_entries) = validate_rule_inputs(rules)?;
+    if fs::symlink_metadata(out).is_ok() {
+        return Err(StorageError::Invalid("目标备份文件已存在".into()));
+    }
+    let photo_sizes = validate_photos(photos)?;
+    let validated_rules = validate_rule_inputs(rules)?;
     ensure_sqlite_file(source_db)?;
 
     let scratch = scratch_dir(out)?;
@@ -253,21 +364,10 @@ pub fn write_package(
         let src = Connection::open_with_flags(source_db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         src.execute("VACUUM INTO ?1", [path_str(&raw_copy)?])?;
     }
-    // 2) 删除本机云凭据（B11：alipan_ 前缀全部键），再 VACUUM 成干净文件
+    // 2) 按共享排除清单剔除凭据/隐私/运行态，再 VACUUM 成干净文件
     {
         let conn = Connection::open(&raw_copy)?;
-        conn.execute(
-            "DELETE FROM configs WHERE substr(key, 1, 7) = 'alipan_'",
-            [],
-        )?;
-        let left: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM configs WHERE substr(key, 1, 7) = 'alipan_'",
-            [],
-            |r| r.get(0),
-        )?;
-        if left != 0 {
-            return Err(StorageError::Invalid("云凭据清理失败".into()));
-        }
+        crate::backup::strip_excluded_configs(&conn)?;
         conn.execute("VACUUM INTO ?1", [path_str(&clean_copy)?])?;
     }
     {
@@ -279,152 +379,168 @@ pub fn write_package(
             )));
         }
     }
+    let clean_size = fs::symlink_metadata(&clean_copy)?.len();
+    validate_db_size(clean_size)?;
 
-    // 3) 计算 DB 摘要
-    let (db_size, db_sha256) = hash_file(&clean_copy, MAX_DB_BYTES)?;
-    if db_size == 0 {
-        return Err(StorageError::Invalid("源库为空".into()));
-    }
-
-    // 4) 照片清单（受控条目名）
-    let mut photo_entries = Vec::with_capacity(photos.len());
-    let mut total = db_size;
-    for (i, p) in photos.iter().enumerate() {
-        let (size, sha) = hash_bytes(p.bytes);
-        total = total
-            .checked_add(size)
-            .ok_or_else(|| StorageError::Invalid("包体积溢出".into()))?;
-        if total > MAX_TOTAL_BYTES {
-            return Err(StorageError::Invalid("备份包总大小超限".into()));
-        }
-        photo_entries.push(PhotoEntry {
-            entry: format!("photos/{i:08}.bin"),
-            key: p.key.to_string(),
-            size,
-            sha256: sha,
-        });
-    }
-    for e in override_entry
-        .iter()
-        .map(|e| &e.0)
-        .chain(subscription_entries.iter().map(|(e, _)| e))
-    {
-        total = total
-            .checked_add(e.size)
-            .ok_or_else(|| StorageError::Invalid("包体积溢出".into()))?;
-        if total > MAX_TOTAL_BYTES {
-            return Err(StorageError::Invalid("备份包总大小超限".into()));
-        }
-    }
-    let encrypted = password.is_some();
-    let manifest = PackageManifest {
-        version: if encrypted {
-            PACKAGE_VERSION_RULES
-        } else {
-            PACKAGE_VERSION_RULES_PLAIN
-        },
-        created_ms,
-        db_entry: DB_ENTRY.to_string(),
-        db_size,
-        db_sha256,
-        encrypted,
-        photos: photo_entries,
-        rule_override: override_entry.as_ref().map(|(e, _)| e.clone()),
-        rule_subscriptions: subscription_entries
-            .iter()
-            .map(|(e, _)| e.clone())
-            .collect(),
-    };
-    let manifest_text = manifest_to_text(&manifest);
-
-    // 5) 写 ZIP（同目录临时文件 → rename）；加密与明文条目互斥。
+    // 3) 流式写 ZIP：DB → 照片 → 规则 → manifest.json（最后）。加密与明文互斥。
     let tmp_out = scratch.0.join("package.rstar");
-    {
+    let (manifest, _manifest_size) = {
         let f = File::create(&tmp_out)?;
         let mut writer = ZipWriter::new(BufWriter::new(f));
-        if let Some(password) = password {
-            write_encrypted(
+        let (db_size, db_sha256) = write_file_entry(
+            &mut writer,
+            DB_ENTRY,
+            &clean_copy,
+            password,
+            clean_size,
+            MAX_DB_BYTES,
+        )?;
+        let mut photo_entries = Vec::with_capacity(photos.len());
+        for (i, (photo, expected_size)) in photos.iter().zip(photo_sizes).enumerate() {
+            let entry_name = format!("photos/{i:08}.bin");
+            let (size, sha256) = write_file_entry(
                 &mut writer,
-                MANIFEST_ENTRY,
-                manifest_text.as_bytes(),
+                &entry_name,
+                &photo.path,
                 password,
+                expected_size,
+                MAX_PHOTO_BYTES,
             )?;
-            write_file_encrypted(&mut writer, DB_ENTRY, &clean_copy, password)?;
-            for (i, p) in photos.iter().enumerate() {
-                write_encrypted(
-                    &mut writer,
-                    &format!("photos/{i:08}.bin"),
-                    p.bytes,
-                    password,
-                )?;
-            }
-            if let Some((entry, bytes)) = override_entry.as_ref() {
-                write_encrypted(&mut writer, &entry.entry, bytes, password)?;
-            }
-            for (entry, bytes) in &subscription_entries {
-                write_encrypted(&mut writer, &entry.entry, bytes, password)?;
-            }
-        } else {
-            write_plain(&mut writer, MANIFEST_ENTRY, manifest_text.as_bytes())?;
-            write_file_plain(&mut writer, DB_ENTRY, &clean_copy)?;
-            for (i, p) in photos.iter().enumerate() {
-                write_plain(&mut writer, &format!("photos/{i:08}.bin"), p.bytes)?;
-            }
-            if let Some((entry, bytes)) = override_entry.as_ref() {
-                write_plain(&mut writer, &entry.entry, bytes)?;
-            }
-            for (entry, bytes) in &subscription_entries {
-                write_plain(&mut writer, &entry.entry, bytes)?;
-            }
+            photo_entries.push(PhotoEntry {
+                entry: entry_name,
+                key: photo.key.clone(),
+                size,
+                sha256,
+            });
         }
+        let rule_override = match validated_rules.override_file {
+            Some((entry, path, expected_size)) => {
+                let (size, sha256) = write_file_entry(
+                    &mut writer,
+                    entry,
+                    path,
+                    password,
+                    expected_size,
+                    MAX_RULE_OVERRIDE_BYTES,
+                )?;
+                Some(RuleFileEntry {
+                    entry: entry.to_string(),
+                    size,
+                    sha256,
+                })
+            }
+            None => None,
+        };
+        let mut rule_subscriptions = Vec::with_capacity(validated_rules.subscriptions.len());
+        for (entry, path, expected_size) in &validated_rules.subscriptions {
+            let (size, sha256) = write_file_entry(
+                &mut writer,
+                entry,
+                path,
+                password,
+                *expected_size,
+                MAX_RULE_SUB_BYTES,
+            )?;
+            rule_subscriptions.push(RuleFileEntry {
+                entry: entry.clone(),
+                size,
+                sha256,
+            });
+        }
+        let encrypted = password.is_some();
+        let manifest = PackageManifest {
+            version: if encrypted {
+                PACKAGE_VERSION_RULES
+            } else {
+                PACKAGE_VERSION_RULES_PLAIN
+            },
+            created_ms,
+            db_entry: DB_ENTRY.to_string(),
+            db_size,
+            db_sha256,
+            encrypted,
+            photos: photo_entries,
+            rule_override,
+            rule_subscriptions,
+        };
+        let manifest_text = manifest_to_text(&manifest);
+        if manifest_text.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(StorageError::Invalid(format!(
+                "{ERR_MANIFEST_TOO_LARGE}: manifest 大小超限"
+            )));
+        }
+        let manifest_size = write_bytes_entry(
+            &mut writer,
+            MANIFEST_ENTRY,
+            manifest_text.as_bytes(),
+            password,
+        )?;
         let mut buf = writer
             .finish()
             .map_err(|e| StorageError::Invalid(format!("ZIP 收尾失败: {e}")))?;
         buf.flush()?;
         // Windows 上对只读句柄 FlushFileBuffers 会拒绝；这里用写句柄。
         buf.get_ref().sync_all()?;
+        (manifest, manifest_size)
+    };
+    // 读包按同一阈值拒绝异常压缩比；写后自检避免产出自身无法恢复的包。
+    {
+        let check = File::open(&tmp_out)?;
+        let mut zip = ZipArchive::new(BufReader::new(check))
+            .map_err(|e| StorageError::Invalid(format!("ZIP 自检失败: {e}")))?;
+        for i in 0..zip.len() {
+            let name = zip.name_for_index(i).unwrap_or_default().to_string();
+            let (declared, compressed) = entry_sizes(&mut zip, i)?;
+            check_compression_ratio(declared, compressed, &name)?;
+        }
     }
-    if out.exists() {
-        fs::remove_file(out)?;
-    }
-    fs::rename(&tmp_out, out)?;
+    // 硬链接以 create-new 语义原子落盘：目标已存在则失败，不覆盖已有备份。
+    fs::hard_link(&tmp_out, out).map_err(|e| {
+        if out.exists() {
+            StorageError::Invalid("目标备份文件已存在".into())
+        } else {
+            StorageError::Io(e)
+        }
+    })?;
     Ok(WrittenPackage {
         path: out.to_path_buf(),
         manifest,
     })
 }
 
-/// 校验写入的受管规则输入并返回排序后的条目与字节。
-type ValidatedRuleInputs<'a> = (
-    Option<(RuleFileEntry, &'a [u8])>,
-    Vec<(RuleFileEntry, &'a [u8])>,
-);
+/// 校验写入的受管规则输入并返回排序后的条目、路径与大小。
+struct ValidatedRuleInputs<'a> {
+    override_file: Option<(&'static str, &'a Path, u64)>,
+    subscriptions: Vec<(String, &'a Path, u64)>,
+}
 
-fn validate_rule_inputs<'a>(
-    rules: &RuleInput<'a>,
-) -> Result<ValidatedRuleInputs<'a>, StorageError> {
+fn validate_managed_file(path: &Path, limit: u64) -> Result<u64, StorageError> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|_| rules_err("rules_backup_entry_invalid", "受管规则文件不存在或不可读"))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(rules_err(
+            "rules_backup_entry_invalid",
+            "受管规则路径不是普通文件",
+        ));
+    }
+    if meta.len() > limit {
+        return Err(rules_err("rules_backup_too_large", "规则文件大小超限"));
+    }
+    Ok(meta.len())
+}
+
+fn validate_rule_inputs(rules: &RuleInput) -> Result<ValidatedRuleInputs<'_>, StorageError> {
     let mut total = 0u64;
-    let override_entry = match rules.override_bytes {
-        Some(bytes) => {
-            let size = bytes.len() as u64;
-            if size > MAX_RULE_OVERRIDE_BYTES {
-                return Err(rules_err("rules_backup_too_large", "覆盖文件大小超限"));
-            }
+    let override_file = match rules.override_path.as_deref() {
+        Some(path) => {
+            let size = validate_managed_file(path, MAX_RULE_OVERRIDE_BYTES)?;
             total = total
                 .checked_add(size)
                 .ok_or_else(|| rules_err("rules_backup_too_large", "规则体积溢出"))?;
             if total > MAX_RULES_TOTAL_BYTES {
                 return Err(rules_err("rules_backup_too_large", "规则总体积超限"));
             }
-            let (size, sha256) = hash_bytes(bytes);
-            Some((
-                RuleFileEntry {
-                    entry: RULE_OVERRIDE_ENTRY.to_string(),
-                    size,
-                    sha256,
-                },
-                bytes,
-            ))
+            Some((RULE_OVERRIDE_ENTRY, path, size))
         }
         None => None,
     };
@@ -432,36 +548,32 @@ fn validate_rule_inputs<'a>(
         return Err(rules_err("rules_backup_too_many", "订阅数量超限"));
     }
     let mut names = HashSet::new();
-    let mut subs: Vec<(RuleFileEntry, &'a [u8])> = Vec::with_capacity(rules.subscriptions.len());
-    for sub in rules.subscriptions {
-        if !is_valid_subscription_file_name(sub.file_name) {
+    let mut subs: Vec<(String, &Path, u64)> = Vec::with_capacity(rules.subscriptions.len());
+    for sub in &rules.subscriptions {
+        if !is_valid_subscription_file_name(&sub.file_name) {
             return Err(rules_err("rules_backup_entry_invalid", "订阅条目名非法"));
         }
-        if !names.insert(sub.file_name) {
+        if !names.insert(sub.file_name.as_str()) {
             return Err(rules_err("rules_backup_entry_invalid", "订阅条目重复"));
         }
-        let size = sub.bytes.len() as u64;
-        if size > MAX_RULE_SUB_BYTES {
-            return Err(rules_err("rules_backup_too_large", "订阅文件大小超限"));
-        }
+        let size = validate_managed_file(&sub.path, MAX_RULE_SUB_BYTES)?;
         total = total
             .checked_add(size)
             .ok_or_else(|| rules_err("rules_backup_too_large", "规则体积溢出"))?;
         if total > MAX_RULES_TOTAL_BYTES {
             return Err(rules_err("rules_backup_too_large", "规则总体积超限"));
         }
-        let (size, sha256) = hash_bytes(sub.bytes);
         subs.push((
-            RuleFileEntry {
-                entry: format!("{RULE_SUBSCRIPTIONS_PREFIX}{}", sub.file_name),
-                size,
-                sha256,
-            },
-            sub.bytes,
+            format!("{RULE_SUBSCRIPTIONS_PREFIX}{}", sub.file_name),
+            sub.path.as_path(),
+            size,
         ));
     }
-    subs.sort_by(|a, b| a.0.entry.cmp(&b.0.entry));
-    Ok((override_entry, subs))
+    subs.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(ValidatedRuleInputs {
+        override_file,
+        subscriptions: subs,
+    })
 }
 
 /// 验证包：逐条目检查加密模式、受控名、大小与 SHA-256。
@@ -476,11 +588,13 @@ pub fn verify_package(
     let mut zip = ZipArchive::new(BufReader::new(file))
         .map_err(|e| StorageError::Invalid(format!("不是有效 ZIP: {e}")))?;
     if zip.len() > MAX_PACKAGE_ENTRIES {
-        return Err(StorageError::Invalid("条目数量超限".into()));
+        return Err(StorageError::Invalid(format!(
+            "{ERR_TOO_MANY_ENTRIES}: 条目数量超限"
+        )));
     }
 
     // 第一遍：先探测 manifest 条目的加密模式，再决定是否要求口令。
-    let manifest_idx = find_entry(&zip, MANIFEST_ENTRY)?;
+    let manifest_idx = find_manifest_entry(&zip)?;
     let manifest_mode = entry_mode(&mut zip, manifest_idx)?;
     if manifest_mode == EntryMode::Aes256 && password.is_none() {
         return Err(StorageError::Invalid("该备份已加密，需要输入密码".into()));
@@ -489,7 +603,15 @@ pub fn verify_package(
         validate_password(password.unwrap_or_default())?;
     }
     let pw = password.unwrap_or_default().as_bytes();
-    let manifest_text = read_entry_to_string(&mut zip, manifest_idx, pw, MAX_MANIFEST_BYTES)?;
+    let (manifest_declared, manifest_compressed) = entry_sizes(&mut zip, manifest_idx)?;
+    check_compression_ratio(manifest_declared, manifest_compressed, "manifest")?;
+    let manifest_text = read_entry_to_string(
+        &mut zip,
+        manifest_idx,
+        pw,
+        manifest_declared,
+        MAX_MANIFEST_BYTES,
+    )?;
     let manifest = parse_manifest(&manifest_text)?;
     if manifest.encrypted != (manifest_mode == EntryMode::Aes256) {
         return Err(StorageError::Invalid(
@@ -524,6 +646,12 @@ pub fn verify_package(
         }
     }
 
+    if expected.len().saturating_add(1) > MAX_PACKAGE_ENTRIES {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_TOO_MANY_ENTRIES}: 条目数量超限"
+        )));
+    }
+
     // 第二遍：所有条目必须在期望集合内且与 manifest 同一加密模式。
     let mut seen = HashSet::new();
     for i in 0..zip.len() {
@@ -531,7 +659,7 @@ pub fn verify_package(
             .name_for_index(i)
             .ok_or_else(|| StorageError::Invalid("条目名缺失".into()))?
             .to_string();
-        if name == MANIFEST_ENTRY {
+        if i == manifest_idx {
             continue;
         }
         if !seen.insert(name.clone()) {
@@ -555,6 +683,19 @@ pub fn verify_package(
                 ));
             }
             return Err(StorageError::Invalid("同一包内加密状态不一致".into()));
+        }
+        if size > domain_limit(&name) {
+            return Err(StorageError::Invalid(format!(
+                "{}: 条目展开大小超限：{name}",
+                domain_limit_code(&name)
+            )));
+        }
+        let (declared_size, compressed_size) = entry_sizes(&mut zip, i)?;
+        check_compression_ratio(declared_size, compressed_size, &name)?;
+        if declared_size != size {
+            return Err(StorageError::Invalid(format!(
+                "{ERR_COMPRESSION_RATIO}: 条目展开大小与 manifest 不符：{name}"
+            )));
         }
         let (got_size, got_sha) = match hash_zip_entry(&mut zip, i, pw, size) {
             Ok(v) => v,
@@ -598,7 +739,7 @@ pub fn package_is_encrypted(path: &Path) -> Result<bool, StorageError> {
     let file = File::open(path)?;
     let mut zip = ZipArchive::new(BufReader::new(file))
         .map_err(|e| StorageError::Invalid(format!("不是有效 ZIP: {e}")))?;
-    let idx = find_entry(&zip, MANIFEST_ENTRY)?;
+    let idx = find_manifest_entry(&zip)?;
     Ok(entry_mode(&mut zip, idx)? == EntryMode::Aes256)
 }
 
@@ -790,23 +931,45 @@ fn validate_password(password: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn validate_photos(photos: &[PhotoInput<'_>]) -> Result<(), StorageError> {
+fn validate_db_size(size: u64) -> Result<(), StorageError> {
+    if size == 0 {
+        return Err(StorageError::Invalid("源库为空".into()));
+    }
+    if size > MAX_DB_BYTES {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_DB_TOO_LARGE}: DB 大小超限"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_photos(photos: &[PhotoInput]) -> Result<Vec<u64>, StorageError> {
     if photos.len() > MAX_PHOTOS {
-        return Err(StorageError::Invalid("照片数量超限".into()));
+        return Err(StorageError::Invalid(format!(
+            "{ERR_TOO_MANY_PHOTOS}: 照片数量超限"
+        )));
     }
     let mut keys = HashSet::new();
+    let mut sizes = Vec::with_capacity(photos.len());
     for p in photos {
         if p.key.is_empty() || p.key.len() > 256 || p.key.chars().any(|c| c.is_control()) {
             return Err(StorageError::Invalid("照片标识非法".into()));
         }
-        if !keys.insert(p.key) {
+        if !keys.insert(p.key.as_str()) {
             return Err(StorageError::Invalid("照片标识重复".into()));
         }
-        if p.bytes.len() as u64 > MAX_PHOTO_BYTES {
-            return Err(StorageError::Invalid("单张照片大小超限".into()));
+        let meta = fs::symlink_metadata(&p.path)?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(StorageError::Invalid("照片路径不是普通文件".into()));
         }
+        if meta.len() > MAX_PHOTO_BYTES {
+            return Err(StorageError::Invalid(format!(
+                "{ERR_PHOTO_TOO_LARGE}: 单张照片大小超限"
+            )));
+        }
+        sizes.push(meta.len());
     }
-    Ok(())
+    Ok(sizes)
 }
 
 fn ensure_sqlite_file(path: &Path) -> Result<(), StorageError> {
@@ -825,6 +988,7 @@ fn path_str(p: &Path) -> Result<&str, StorageError> {
         .ok_or_else(|| StorageError::Invalid("路径包含非 UTF-8 字符".into()))
 }
 
+#[cfg(test)]
 fn hash_file(path: &Path, limit: u64) -> Result<(u64, String), StorageError> {
     let mut f = File::open(path)?;
     let mut hasher = Sha256::new();
@@ -980,6 +1144,11 @@ fn is_strict_scalar_key(k: &str) -> bool {
 }
 
 fn parse_manifest(text: &str) -> Result<PackageManifest, StorageError> {
+    if text.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_MANIFEST_TOO_LARGE}: manifest 超限"
+        )));
+    }
     let mut lines = text.split('\n');
     if lines.next() != Some("rstar-backup") {
         return Err(StorageError::Invalid("manifest 头无效".into()));
@@ -1081,7 +1250,9 @@ fn parse_manifest(text: &str) -> Result<PackageManifest, StorageError> {
                     .parse()
                     .map_err(|_| StorageError::Invalid("photo 大小非法".into()))?;
                 if size > MAX_PHOTO_BYTES {
-                    return Err(StorageError::Invalid("photo 大小超限".into()));
+                    return Err(StorageError::Invalid(format!(
+                        "{ERR_PHOTO_TOO_LARGE}: photo 大小超限"
+                    )));
                 }
                 validate_hash(sha)?;
                 if key.is_empty() || key.len() > 256 || key.chars().any(|c| c.is_control()) {
@@ -1089,6 +1260,11 @@ fn parse_manifest(text: &str) -> Result<PackageManifest, StorageError> {
                 }
                 if !seen_keys.insert(key.to_string()) {
                     return Err(StorageError::Invalid("photo 标识重复".into()));
+                }
+                if photos.len() >= MAX_PHOTOS {
+                    return Err(StorageError::Invalid(format!(
+                        "{ERR_TOO_MANY_PHOTOS}: 照片数量超限"
+                    )));
                 }
                 photos.push(PhotoEntry {
                     entry: entry.to_string(),
@@ -1282,29 +1458,48 @@ fn parse_manifest(text: &str) -> Result<PackageManifest, StorageError> {
         return Err(StorageError::Invalid("db_entry 非法".into()));
     }
     let db_size = db_size.ok_or_else(|| StorageError::Invalid("manifest 缺 db_size".into()))?;
-    if db_size == 0 || db_size > MAX_DB_BYTES {
-        return Err(StorageError::Invalid("db_size 超限".into()));
+    if db_size == 0 {
+        return Err(StorageError::Invalid("db_size 非法".into()));
+    }
+    if db_size > MAX_DB_BYTES {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_DB_TOO_LARGE}: db_size 超限"
+        )));
     }
     let db_sha256 =
         db_sha256.ok_or_else(|| StorageError::Invalid("manifest 缺 db_sha256".into()))?;
     validate_hash(&db_sha256)?;
     let photo_count =
         photo_count.ok_or_else(|| StorageError::Invalid("manifest 缺 photo_count".into()))?;
-    if photo_count != photos.len() || photo_count > MAX_PHOTOS {
+    if photo_count > MAX_PHOTOS || photos.len() > MAX_PHOTOS {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_TOO_MANY_PHOTOS}: 照片数量超限"
+        )));
+    }
+    if photo_count != photos.len() {
         return Err(StorageError::Invalid("photo_count 与清单不一致".into()));
     }
-    let rule_total = rule_override
-        .as_ref()
-        .map(|r| r.size)
-        .unwrap_or(0)
-        .saturating_add(rule_subscriptions.iter().map(|r| r.size).sum::<u64>());
-    let total = photos
+    let entry_count = 1usize
+        .checked_add(1)
+        .and_then(|n| n.checked_add(photos.len()))
+        .and_then(|n| n.checked_add(usize::from(rule_override.is_some())))
+        .and_then(|n| n.checked_add(rule_subscriptions.len()))
+        .ok_or_else(|| StorageError::Invalid(format!("{ERR_PACKAGE_OVERFLOW}: 条目数溢出")))?;
+    if entry_count > MAX_PACKAGE_ENTRIES {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_TOO_MANY_ENTRIES}: 条目数量超限"
+        )));
+    }
+    let mut total = db_size;
+    for size in rule_override
         .iter()
-        .try_fold(db_size.saturating_add(rule_total), |acc, p| {
-            acc.checked_add(p.size)
-        });
-    if total.is_none_or(|t| t > MAX_TOTAL_BYTES) {
-        return Err(StorageError::Invalid("包总大小超限".into()));
+        .map(|r| r.size)
+        .chain(rule_subscriptions.iter().map(|r| r.size))
+        .chain(photos.iter().map(|p| p.size))
+    {
+        total = total
+            .checked_add(size)
+            .ok_or_else(|| StorageError::Invalid(format!("{ERR_PACKAGE_OVERFLOW}: 包体积溢出")))?;
     }
     Ok(PackageManifest {
         version,
@@ -1341,64 +1536,62 @@ fn validate_hash(sha: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn write_encrypted<W: Write + std::io::Seek>(
+fn entry_options<'a>(password: Option<&'a str>) -> FileOptions<'a, ()> {
+    let opts = FileOptions::default().compression_method(CompressionMethod::Deflated);
+    match password {
+        Some(password) => opts.with_aes_encryption(AesMode::Aes256, password),
+        None => opts,
+    }
+}
+
+fn write_bytes_entry<W: Write + std::io::Seek>(
     writer: &mut ZipWriter<W>,
     name: &str,
     bytes: &[u8],
-    password: &str,
-) -> Result<(), StorageError> {
-    let opts = SimpleFileOptions::default()
-        .compression_method(CompressionMethod::Deflated)
-        .with_aes_encryption(AesMode::Aes256, password);
+    password: Option<&str>,
+) -> Result<u64, StorageError> {
     writer
-        .start_file(name, opts)
+        .start_file(name, entry_options(password))
         .map_err(|e| StorageError::Invalid(format!("写条目 {name} 失败: {e}")))?;
     writer.write_all(bytes)?;
-    Ok(())
+    Ok(bytes.len() as u64)
 }
 
-fn write_file_encrypted<W: Write + std::io::Seek>(
+fn write_file_entry<W: Write + std::io::Seek>(
     writer: &mut ZipWriter<W>,
     name: &str,
     path: &Path,
-    password: &str,
-) -> Result<(), StorageError> {
-    let opts = SimpleFileOptions::default()
-        .compression_method(CompressionMethod::Deflated)
-        .with_aes_encryption(AesMode::Aes256, password);
+    password: Option<&str>,
+    expected_size: u64,
+    limit: u64,
+) -> Result<(u64, String), StorageError> {
     writer
-        .start_file(name, opts)
+        .start_file(name, entry_options(password))
         .map_err(|e| StorageError::Invalid(format!("写条目 {name} 失败: {e}")))?;
     let mut src = File::open(path)?;
-    std::io::copy(&mut src, writer)?;
-    Ok(())
-}
-
-fn write_plain<W: Write + std::io::Seek>(
-    writer: &mut ZipWriter<W>,
-    name: &str,
-    bytes: &[u8],
-) -> Result<(), StorageError> {
-    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    writer
-        .start_file(name, opts)
-        .map_err(|e| StorageError::Invalid(format!("写条目 {name} 失败: {e}")))?;
-    writer.write_all(bytes)?;
-    Ok(())
-}
-
-fn write_file_plain<W: Write + std::io::Seek>(
-    writer: &mut ZipWriter<W>,
-    name: &str,
-    path: &Path,
-) -> Result<(), StorageError> {
-    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    writer
-        .start_file(name, opts)
-        .map_err(|e| StorageError::Invalid(format!("写条目 {name} 失败: {e}")))?;
-    let mut f = File::open(path)?;
-    std::io::copy(&mut f, writer)?;
-    Ok(())
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = src.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total = total.checked_add(n as u64).ok_or_else(|| {
+            StorageError::Invalid(format!("{ERR_PACKAGE_OVERFLOW}: 条目大小溢出"))
+        })?;
+        if total > limit {
+            return Err(StorageError::Invalid(format!("条目流式大小超限：{name}")));
+        }
+        hasher.update(&buf[..n]);
+        writer.write_all(&buf[..n])?;
+    }
+    if total != expected_size {
+        return Err(StorageError::Invalid(format!(
+            "文件大小在校验后变化：{name}"
+        )));
+    }
+    Ok((total, hex(&hasher.finalize())))
 }
 
 fn find_entry<R: Read + std::io::Seek>(
@@ -1408,6 +1601,75 @@ fn find_entry<R: Read + std::io::Seek>(
     (0..zip.len())
         .find(|&i| zip.name_for_index(i) == Some(name))
         .ok_or_else(|| StorageError::Invalid(format!("缺少条目：{name}")))
+}
+
+fn find_manifest_entry<R: Read + std::io::Seek>(
+    zip: &ZipArchive<R>,
+) -> Result<usize, StorageError> {
+    let mut found = None;
+    for i in 0..zip.len() {
+        let Some(name) = zip.name_for_index(i) else {
+            continue;
+        };
+        if name == MANIFEST_ENTRY || name == LEGACY_MANIFEST_ENTRY {
+            if found.is_some() {
+                return Err(StorageError::Invalid("manifest 条目重复".into()));
+            }
+            found = Some(i);
+        }
+    }
+    found.ok_or_else(|| StorageError::Invalid("缺少 manifest 条目".into()))
+}
+
+fn entry_sizes<R: Read + std::io::Seek>(
+    zip: &mut ZipArchive<R>,
+    idx: usize,
+) -> Result<(u64, u64), StorageError> {
+    let entry = zip
+        .by_index_raw(idx)
+        .map_err(|e| StorageError::Invalid(format!("读取条目失败: {e}")))?;
+    Ok((entry.size(), entry.compressed_size()))
+}
+
+fn check_compression_ratio(
+    uncompressed: u64,
+    compressed: u64,
+    name: &str,
+) -> Result<(), StorageError> {
+    if uncompressed > RATIO_CHECK_MIN_BYTES
+        && (compressed == 0 || uncompressed > compressed.saturating_mul(MAX_COMPRESSION_RATIO))
+    {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_COMPRESSION_RATIO}: 条目压缩比异常：{name}"
+        )));
+    }
+    Ok(())
+}
+
+fn domain_limit(name: &str) -> u64 {
+    if name == DB_ENTRY {
+        MAX_DB_BYTES
+    } else if name.starts_with("photos/") {
+        MAX_PHOTO_BYTES
+    } else if name == RULE_OVERRIDE_ENTRY {
+        MAX_RULE_OVERRIDE_BYTES
+    } else if name.starts_with(RULE_SUBSCRIPTIONS_PREFIX) {
+        MAX_RULE_SUB_BYTES
+    } else {
+        MAX_MANIFEST_BYTES
+    }
+}
+
+fn domain_limit_code(name: &str) -> &'static str {
+    if name == DB_ENTRY {
+        ERR_DB_TOO_LARGE
+    } else if name.starts_with("photos/") {
+        ERR_PHOTO_TOO_LARGE
+    } else if name.starts_with("rules/") {
+        "rules_backup_too_large"
+    } else {
+        ERR_MANIFEST_TOO_LARGE
+    }
 }
 
 /// 条目加密模式；非 AES 的加密（ZipCrypto）拒绝。
@@ -1444,19 +1706,28 @@ fn read_entry_to_string<R: Read + std::io::Seek>(
     zip: &mut ZipArchive<R>,
     idx: usize,
     password: &[u8],
+    expected_size: u64,
     limit: u64,
 ) -> Result<String, StorageError> {
+    let cap = expected_size.min(limit);
     let mut entry = zip
         .by_index_decrypt(idx, password)
         .map_err(|e| StorageError::Invalid(format!("解密失败（口令错误或包损坏）: {e}")))?;
     let mut out = Vec::new();
     let n = entry
         .by_ref()
-        .take(limit + 1)
+        .take(cap + 1)
         .read_to_end(&mut out)
         .map_err(|e| StorageError::Invalid(format!("读取 manifest 失败: {e}")))?;
     if n as u64 > limit {
-        return Err(StorageError::Invalid("manifest 超限".into()));
+        return Err(StorageError::Invalid(format!(
+            "{ERR_MANIFEST_TOO_LARGE}: manifest 超限"
+        )));
+    }
+    if n as u64 != expected_size {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_COMPRESSION_RATIO}: manifest 展开大小与声明不符"
+        )));
     }
     String::from_utf8(out).map_err(|_| StorageError::Invalid("manifest 不是 UTF-8".into()))
 }
@@ -1479,8 +1750,10 @@ fn hash_zip_entry<R: Read + std::io::Seek>(
             break;
         }
         total += n as u64;
-        if total > expected_size || total > MAX_TOTAL_BYTES {
-            return Err(StorageError::Invalid("条目展开大小与 manifest 不符".into()));
+        if total > expected_size {
+            return Err(StorageError::Invalid(format!(
+                "{ERR_COMPRESSION_RATIO}: 条目展开大小与 manifest 不符"
+            )));
         }
         hasher.update(&buf[..n]);
     }
@@ -1518,10 +1791,32 @@ mod tests {
         conn.execute("INSERT INTO books(id, name) VALUES (1, '合成账本')", [])
             .unwrap();
         conn.execute_batch(
-            "INSERT INTO configs(key, value) VALUES ('alipan_token', 'SECRET-TOKEN-XYZ');
-             INSERT INTO configs(key, value) VALUES ('alipan_refresh', 'SECRET-REFRESH');
-             INSERT INTO configs(key, value) VALUES ('month_start', '1');
-             INSERT INTO configs(key, value) VALUES ('theme_mode', 'dark');
+            "INSERT INTO configs(key, value) VALUES
+                 ('alipan_token_bundle', 'SECRET-TOKEN-XYZ'),
+                 ('alipan_refresh_token', 'SECRET-REFRESH'),
+                 ('alipan_drive_id', 'SECRET-DRIVE'),
+                 ('network_enabled', '0'),
+                 ('fx_enabled', '1'),
+                 ('holiday_online_enabled', '1'),
+                 ('backup_last_ms', '123'),
+                 ('backup_db_dirty_seq', '9'),
+                 ('photo_sync_enabled', '1'),
+                 ('photo_sync_last_ms', '456'),
+                 ('cloud_last_bundle_name', 'old.rstar'),
+                 ('fx_last_sync_ms', '789'),
+                 ('holiday_2027', 'cache'),
+                 ('auto_draft_expense', 'draft'),
+                 ('ocr_draft_currency:0', 'CNY'),
+                 ('alipan_last_error', 'boom'),
+                 ('alipan_auto', '1'),
+                 ('alipan_keep', '7'),
+                 ('alipan_upload_mode', 'rstar'),
+                 ('cloud_include_bundle', '1'),
+                 ('backup_wifi_only', '1'),
+                 ('fx_recent_currency_ids', '[0]'),
+                 ('month_start', '1'),
+                 ('theme_mode', 'dark'),
+                 ('unknown_future_key', 'keep-me');
              INSERT INTO accounts(id, book_id, name, opening_balance_cents, balance_cents)
                  VALUES (1, 1, '合成现金', 10000, 8800);
              INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, account_id)
@@ -1532,18 +1827,28 @@ mod tests {
         .unwrap();
     }
 
-    fn admin_photos() -> Vec<PhotoInput<'static>> {
-        static A: &[u8] = b"\x89PNG\r\n\x1a\nsynthetic-photo-A";
-        static B: &[u8] = b"\xff\xd8\xff\xe0synthetic-photo-B";
+    fn input_file(dir: &Path, rel: &str, bytes: &[u8]) -> PathBuf {
+        let path = dir.join("inputs").join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn photo_input(dir: &Path, idx: usize, key: &str, bytes: &[u8]) -> PhotoInput {
+        PhotoInput {
+            key: key.to_string(),
+            path: input_file(dir, &format!("photos/{idx}.bin"), bytes),
+        }
+    }
+
+    fn admin_photos(dir: &Path) -> Vec<PhotoInput> {
+        let a = b"\x89PNG\r\n\x1a\nsynthetic-photo-A";
+        let b = b"\xff\xd8\xff\xe0synthetic-photo-B";
         vec![
-            PhotoInput {
-                key: "2026/11/receipt-a.png",
-                bytes: A,
-            },
-            PhotoInput {
-                key: "2026/11/receipt-b.jpg",
-                bytes: B,
-            },
+            photo_input(dir, 0, "2026/11/receipt-a.png", a),
+            photo_input(dir, 1, "2026/11/receipt-b.jpg", b),
         ]
     }
 
@@ -1565,7 +1870,7 @@ mod tests {
         let dir = temp_dir("roundtrip");
         let db = dir.join("source.db");
         synthetic_db(&db);
-        let photos = admin_photos();
+        let photos = admin_photos(&dir);
         let out = dir.join("backup.rstar");
         let written = write_package(
             &db,
@@ -1583,6 +1888,11 @@ mod tests {
         let raw = fs::read(&out).unwrap();
         let mut zip = ZipArchive::new(std::io::Cursor::new(raw.clone())).unwrap();
         assert_eq!(zip.len(), 4);
+        assert_eq!(
+            zip.name_for_index(zip.len() - 1),
+            Some(MANIFEST_ENTRY),
+            "manifest 必须最后写入"
+        );
         for i in 0..zip.len() {
             let info = zip.get_aes_verification_key_and_salt(i).unwrap().unwrap();
             assert_eq!(info.aes_mode, AesMode::Aes256);
@@ -1607,14 +1917,59 @@ mod tests {
         let extracted = dir.join("extracted.db");
         extract_database(&out, Some("correct horse battery"), &extracted).unwrap();
         let conn = Connection::open(&extracted).unwrap();
-        let alipan: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM configs WHERE substr(key, 1, 7) = 'alipan_'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(alipan, 0);
+        let mut configs = HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT key, value FROM configs ORDER BY key")
+                .unwrap();
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .unwrap();
+            for row in rows {
+                let (key, value) = row.unwrap();
+                assert!(
+                    !crate::backup::is_excluded_config_key(&key),
+                    "排除键不得入包：{key}"
+                );
+                configs.insert(key, value);
+            }
+        }
+        for key in [
+            "alipan_token_bundle",
+            "alipan_refresh_token",
+            "alipan_drive_id",
+            "network_enabled",
+            "fx_enabled",
+            "holiday_online_enabled",
+            "backup_last_ms",
+            "backup_db_dirty_seq",
+            "photo_sync_last_ms",
+            "cloud_last_bundle_name",
+            "fx_last_sync_ms",
+            "holiday_2027",
+            "auto_draft_expense",
+            "ocr_draft_currency:0",
+            "alipan_last_error",
+        ] {
+            assert!(!configs.contains_key(key), "排除键仍入包：{key}");
+        }
+        for (key, expected) in [
+            ("alipan_auto", "1"),
+            ("alipan_keep", "7"),
+            ("alipan_upload_mode", "rstar"),
+            ("cloud_include_bundle", "1"),
+            ("backup_wifi_only", "1"),
+            ("fx_recent_currency_ids", "[0]"),
+            ("month_start", "1"),
+            ("theme_mode", "dark"),
+            ("unknown_future_key", "keep-me"),
+        ] {
+            assert_eq!(
+                configs.get(key).map(String::as_str),
+                Some(expected),
+                "保留键应随包：{key}"
+            );
+        }
         let month: String = conn
             .query_row(
                 "SELECT value FROM configs WHERE key = 'month_start'",
@@ -1645,7 +2000,10 @@ mod tests {
         // 明文包字节里不出现凭据值/前缀（条目名只有受控名）
         let hay = String::from_utf8_lossy(&raw);
         assert!(!hay.contains("SECRET-TOKEN-XYZ"));
-        assert!(!hay.contains("alipan_token"));
+        assert!(!hay.contains("SECRET-REFRESH"));
+        assert!(!hay.contains("alipan_token_bundle"));
+        assert!(!hay.contains("network_enabled"));
+        assert!(!hay.contains("backup_last_ms"));
         let manifest_bytes = read_zip_entry(&out, MANIFEST_ENTRY, "correct horse battery").unwrap();
         let manifest_text = String::from_utf8_lossy(&manifest_bytes);
         assert!(!manifest_text.contains("SECRET"));
@@ -1663,14 +2021,14 @@ mod tests {
         let keys: Vec<String> = (0..100).map(|i| format!("dir/{i}.bin")).collect();
         let bytes_a = vec![7u8; 300];
         let bytes_b = vec![8u8; 300];
-        let mut inputs: Vec<PhotoInput<'_>> = Vec::new();
+        let mut inputs: Vec<PhotoInput> = Vec::new();
         for (i, key) in keys.iter().enumerate() {
             let bytes: &[u8] = match i {
                 50 | 51 => &bytes_a,
                 52 => &bytes_b,
                 _ => b"photo",
             };
-            inputs.push(PhotoInput { key, bytes });
+            inputs.push(photo_input(&dir, i, key, bytes));
         }
         let out = dir.join("many.rstar");
         let written = write_package(
@@ -1780,11 +2138,13 @@ mod tests {
             let m = parse_manifest(&{
                 let z = File::open(&out).unwrap();
                 let mut a = ZipArchive::new(BufReader::new(z)).unwrap();
-                let idx = find_entry(&a, MANIFEST_ENTRY).unwrap();
+                let idx = find_manifest_entry(&a).unwrap();
+                let (declared, _) = entry_sizes(&mut a, idx).unwrap();
                 read_entry_to_string(
                     &mut a,
                     idx,
                     "correct horse battery".as_bytes(),
+                    declared,
                     MAX_MANIFEST_BYTES,
                 )
                 .unwrap()
@@ -1804,10 +2164,7 @@ mod tests {
         let dir = temp_dir("plain");
         let db = dir.join("source.db");
         synthetic_db(&db);
-        let photos = [PhotoInput {
-            key: "book_1/receipt.png",
-            bytes: b"plain-photo",
-        }];
+        let photos = [photo_input(&dir, 0, "book_1/receipt.png", b"plain-photo")];
         let out = dir.join("plain.rstar");
         let written = write_package(
             &db,
@@ -1872,13 +2229,10 @@ mod tests {
         // 弱口令
         assert!(write_package(&db, &[], &RuleInput::empty(), &out, Some("short"), 1).is_err());
         // 重复照片标识
-        let a = PhotoInput {
-            key: "same",
-            bytes: b"a",
-        };
+        let a = photo_input(&dir, 0, "same", b"a");
         assert!(write_package(
             &db,
-            &[a, a],
+            &[a.clone(), a],
             &RuleInput::empty(),
             &out,
             Some("correct horse battery"),
@@ -1886,10 +2240,7 @@ mod tests {
         )
         .is_err());
         // 控制字符
-        let ctrl = PhotoInput {
-            key: "bad\nkey",
-            bytes: b"a",
-        };
+        let ctrl = photo_input(&dir, 1, "bad\nkey", b"a");
         assert!(write_package(
             &db,
             &[ctrl],
@@ -1957,19 +2308,22 @@ mod tests {
         let sub_b = b"{\"storageVersion\":1,\"enabled\":false}";
         let name_a = sub_name('a');
         let name_b = sub_name('b');
+        let override_path = input_file(&dir, "rules/auto_overrides.ini", override_bytes);
+        let sub_b_path = input_file(&dir, &format!("rules/{name_b}"), sub_b);
+        let sub_a_path = input_file(&dir, &format!("rules/{name_a}"), sub_a);
         let subs = [
             RuleSubscriptionInput {
-                file_name: &name_b,
-                bytes: sub_b,
+                file_name: name_b.clone(),
+                path: sub_b_path,
             },
             RuleSubscriptionInput {
-                file_name: &name_a,
-                bytes: sub_a,
+                file_name: name_a.clone(),
+                path: sub_a_path,
             },
         ];
         let input = RuleInput {
-            override_bytes: Some(override_bytes),
-            subscriptions: &subs,
+            override_path: Some(override_path),
+            subscriptions: subs.to_vec(),
         };
         let out = dir.join("v3.rstar");
         let written =
@@ -2259,12 +2613,13 @@ version=4
         synthetic_db(&db);
         let out = dir.join("limit.rstar");
         let big_override = vec![b'x'; (MAX_RULE_OVERRIDE_BYTES + 1) as usize];
+        let big_override_path = input_file(&dir, "rules/big_override.ini", &big_override);
         let e = write_package(
             &db,
             &[],
             &RuleInput {
-                override_bytes: Some(&big_override),
-                subscriptions: &[],
+                override_path: Some(big_override_path),
+                subscriptions: Vec::new(),
             },
             &out,
             Some("correct horse battery"),
@@ -2277,14 +2632,15 @@ version=4
 
         let big_sub = vec![b'y'; (MAX_RULE_SUB_BYTES + 1) as usize];
         let name = sub_name('a');
+        let big_sub_path = input_file(&dir, "rules/big_sub.json", &big_sub);
         let e = write_package(
             &db,
             &[],
             &RuleInput {
-                override_bytes: None,
-                subscriptions: &[RuleSubscriptionInput {
-                    file_name: &name,
-                    bytes: &big_sub,
+                override_path: None,
+                subscriptions: vec![RuleSubscriptionInput {
+                    file_name: name.clone(),
+                    path: big_sub_path,
                 }],
             },
             &out,
@@ -2299,19 +2655,20 @@ version=4
         let many_names: Vec<String> = (0..MAX_RULE_SUBSCRIPTIONS + 1)
             .map(|i| format!("{:064x}.json", i))
             .collect();
-        let many: Vec<RuleSubscriptionInput<'_>> = many_names
+        let small_path = input_file(&dir, "rules/small.json", b"{}");
+        let many: Vec<RuleSubscriptionInput> = many_names
             .iter()
             .map(|n| RuleSubscriptionInput {
-                file_name: n,
-                bytes: b"{}",
+                file_name: n.clone(),
+                path: small_path.clone(),
             })
             .collect();
         let e = write_package(
             &db,
             &[],
             &RuleInput {
-                override_bytes: None,
-                subscriptions: &many,
+                override_path: None,
+                subscriptions: many,
             },
             &out,
             Some("correct horse battery"),
@@ -2321,22 +2678,24 @@ version=4
         .to_string();
         assert!(e.contains("rules_backup_too_many"), "{e}");
 
+        let dup_a_path = input_file(&dir, "rules/dup_a.json", b"a");
+        let dup_b_path = input_file(&dir, "rules/dup_b.json", b"b");
         let dup = [
             RuleSubscriptionInput {
-                file_name: &name,
-                bytes: b"a",
+                file_name: name.clone(),
+                path: dup_a_path,
             },
             RuleSubscriptionInput {
-                file_name: &name,
-                bytes: b"b",
+                file_name: name.clone(),
+                path: dup_b_path,
             },
         ];
         let e = write_package(
             &db,
             &[],
             &RuleInput {
-                override_bytes: None,
-                subscriptions: &dup,
+                override_path: None,
+                subscriptions: dup.to_vec(),
             },
             &out,
             Some("correct horse battery"),
@@ -2354,14 +2713,15 @@ version=4
             "auto_overrides.ini".to_string(),
             "../x.json".to_string(),
         ] {
+            let bad_input_path = input_file(&dir, "rules/bad.json", b"{}");
             let e = write_package(
                 &db,
                 &[],
                 &RuleInput {
-                    override_bytes: None,
-                    subscriptions: &[RuleSubscriptionInput {
-                        file_name: &bad,
-                        bytes: b"{}",
+                    override_path: None,
+                    subscriptions: vec![RuleSubscriptionInput {
+                        file_name: bad.clone(),
+                        path: bad_input_path,
                     }],
                 },
                 &out,
@@ -2375,20 +2735,21 @@ version=4
 
         // 9 * 2 MiB 超 16 MiB 总上限
         let chunk = vec![b'z'; MAX_RULE_SUB_BYTES as usize];
+        let chunk_path = input_file(&dir, "rules/chunk.json", &chunk);
         let total_names: Vec<String> = (0..9).map(|i| format!("{:064x}.json", i)).collect();
-        let total_subs: Vec<RuleSubscriptionInput<'_>> = total_names
+        let total_subs: Vec<RuleSubscriptionInput> = total_names
             .iter()
             .map(|n| RuleSubscriptionInput {
-                file_name: n,
-                bytes: &chunk,
+                file_name: n.clone(),
+                path: chunk_path.clone(),
             })
             .collect();
         let e = write_package(
             &db,
             &[],
             &RuleInput {
-                override_bytes: None,
-                subscriptions: &total_subs,
+                override_path: None,
+                subscriptions: total_subs,
             },
             &out,
             Some("correct horse battery"),
@@ -2496,6 +2857,238 @@ version=4
             .unwrap_err()
             .to_string();
         assert!(e.contains("rules_backup_entry_invalid"), "{e}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn over_thousand_photos_roundtrip_from_paths() {
+        let dir = temp_dir("over-1000");
+        let db = dir.join("source.db");
+        synthetic_db(&db);
+        let count = 1001usize;
+        let input_dir = dir.join("photos-in");
+        fs::create_dir_all(&input_dir).unwrap();
+        let mut inputs = Vec::with_capacity(count);
+        for i in 0..count {
+            let path = input_dir.join(format!("{i}.bin"));
+            fs::write(&path, (i as u32).to_le_bytes()).unwrap();
+            inputs.push(PhotoInput {
+                key: format!("book_1/img-{i}.bin"),
+                path,
+            });
+        }
+        let out = dir.join("many.rstar");
+        let written = write_package(&db, &inputs, &RuleInput::empty(), &out, None, 1234).unwrap();
+        assert_eq!(written.manifest.photos.len(), count);
+        let manifest = verify_package(&out, None).unwrap();
+        assert_eq!(manifest.photos.len(), count);
+        let extracted = dir.join("extracted-photos");
+        let photos = extract_photos(&out, None, &extracted).unwrap();
+        assert_eq!(photos.len(), count);
+        assert_eq!(
+            fs::read(extracted.join("book_1/img-1000.bin")).unwrap(),
+            1000u32.to_le_bytes()
+        );
+        assert_eq!(
+            fs::read(extracted.join("book_1/img-0.bin")).unwrap(),
+            0u32.to_le_bytes()
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn legacy_v3_v4_manifest_txt_first_remains_readable() {
+        let dir = temp_dir("legacy-manifest");
+        let db = dir.join("source.db");
+        synthetic_db(&db);
+        let db_bytes = fs::read(&db).unwrap();
+        let (db_size, db_sha) = hash_bytes(&db_bytes);
+        let pw = "correct horse battery";
+        for (version, encrypted) in [(3u32, true), (4u32, false)] {
+            let enc = if encrypted { "" } else { "encryption=none\n" };
+            let text = format!(
+                "rstar-backup\nversion={version}\n{enc}created_ms=1\ndb_entry=db.sqlite\n\
+                 db_size={db_size}\ndb_sha256={db_sha}\nphoto_count=0\n\
+                 rule_override_present=0\nrule_subscription_count=0\n"
+            );
+            let out = dir.join(format!("legacy-v{version}.rstar"));
+            {
+                let f = File::create(&out).unwrap();
+                let mut w = ZipWriter::new(BufWriter::new(f));
+                let opts = SimpleFileOptions::default()
+                    .compression_method(CompressionMethod::Deflated)
+                    .with_aes_encryption(AesMode::Aes256, pw);
+                if encrypted {
+                    w.start_file(LEGACY_MANIFEST_ENTRY, opts).unwrap();
+                    w.write_all(text.as_bytes()).unwrap();
+                    w.start_file(DB_ENTRY, opts).unwrap();
+                } else {
+                    let plain = SimpleFileOptions::default()
+                        .compression_method(CompressionMethod::Deflated);
+                    w.start_file(LEGACY_MANIFEST_ENTRY, plain).unwrap();
+                    w.write_all(text.as_bytes()).unwrap();
+                    w.start_file(DB_ENTRY, plain).unwrap();
+                }
+                w.write_all(&db_bytes).unwrap();
+                w.finish().unwrap();
+            }
+            let manifest = verify_package(&out, encrypted.then_some(pw)).unwrap();
+            assert_eq!(manifest.version, version);
+            assert_eq!(manifest.encrypted, encrypted);
+            let extracted = dir.join(format!("legacy-extracted-v{version}.db"));
+            extract_database(&out, encrypted.then_some(pw), &extracted).unwrap();
+            assert!(extracted.is_file());
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rejects_domain_limits_without_truncating() {
+        let dir = temp_dir("limits");
+        let db = dir.join("source.db");
+        synthetic_db(&db);
+        let out = dir.join("limit.rstar");
+
+        let too_many: Vec<PhotoInput> = (0..=MAX_PHOTOS)
+            .map(|i| PhotoInput {
+                key: format!("key-{i}"),
+                path: std::env::temp_dir().join("unused-photo"),
+            })
+            .collect();
+        let e = write_package(&db, &too_many, &RuleInput::empty(), &out, None, 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(ERR_TOO_MANY_PHOTOS), "{e}");
+        assert!(!out.exists());
+
+        let huge = dir.join("huge.bin");
+        {
+            let f = File::create(&huge).unwrap();
+            f.set_len(MAX_PHOTO_BYTES + 1).unwrap();
+        }
+        let huge_input = [PhotoInput {
+            key: "huge".to_string(),
+            path: huge,
+        }];
+        let e = write_package(&db, &huge_input, &RuleInput::empty(), &out, None, 2)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(ERR_PHOTO_TOO_LARGE), "{e}");
+        assert!(!out.exists());
+
+        validate_db_size(MAX_DB_BYTES).unwrap();
+        let e = validate_db_size(MAX_DB_BYTES + 1).unwrap_err().to_string();
+        assert!(e.contains(ERR_DB_TOO_LARGE), "{e}");
+        let base = manifest_text_of(4, "rule_override_present=0\nrule_subscription_count=0\n");
+        let oversized_db = base.replace("db_size=1", &format!("db_size={}", MAX_DB_BYTES + 1));
+        let e = parse_manifest(&oversized_db).unwrap_err().to_string();
+        assert!(e.contains(ERR_DB_TOO_LARGE), "{e}");
+        let too_many_manifest =
+            base.replace("photo_count=0", &format!("photo_count={}", MAX_PHOTOS + 1));
+        let e = parse_manifest(&too_many_manifest).unwrap_err().to_string();
+        assert!(e.contains(ERR_TOO_MANY_PHOTOS), "{e}");
+
+        let too_many_entries = dir.join("too-many-entries.rstar");
+        {
+            let f = File::create(&too_many_entries).unwrap();
+            let mut w = ZipWriter::new(BufWriter::new(f));
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            for i in 0..=MAX_PACKAGE_ENTRIES {
+                w.start_file(format!("x/{i}"), opts).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        let e = verify_package(&too_many_entries, None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(ERR_TOO_MANY_ENTRIES), "{e}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rejects_compression_ratio_bomb() {
+        let dir = temp_dir("ratio");
+        let out = dir.join("bomb.rstar");
+        let zeros = vec![0u8; 300 * 1024];
+        let (size, sha) = hash_bytes(&zeros);
+        let manifest = format!(
+            "rstar-backup\nversion=4\nencryption=none\ncreated_ms=1\ndb_entry=db.sqlite\n\
+             db_size={size}\ndb_sha256={sha}\nphoto_count=0\n\
+             rule_override_present=0\nrule_subscription_count=0\n"
+        );
+        {
+            let f = File::create(&out).unwrap();
+            let mut w = ZipWriter::new(BufWriter::new(f));
+            let plain =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            w.start_file(MANIFEST_ENTRY, plain).unwrap();
+            w.write_all(manifest.as_bytes()).unwrap();
+            w.start_file(DB_ENTRY, plain).unwrap();
+            w.write_all(&zeros).unwrap();
+            w.finish().unwrap();
+        }
+        let e = verify_package(&out, None).unwrap_err().to_string();
+        assert!(e.contains(ERR_COMPRESSION_RATIO), "{e}");
+        let target = dir.join("bomb.db");
+        assert!(extract_database(&out, None, &target).is_err());
+        assert!(!target.exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn estimate_package_size_is_conservative_and_rejects_limits() {
+        let dir = temp_dir("estimate");
+        let photos = admin_photos(&dir);
+        let estimate = estimate_package_size(1_000_000, &photos, &RuleInput::empty()).unwrap();
+        assert_eq!(estimate.db_bytes, 1_000_000);
+        assert_eq!(estimate.photo_count, 2);
+        assert!(estimate.photo_bytes > 0);
+        assert_eq!(estimate.scratch_bytes, 2_000_000);
+        assert!(estimate.estimated_package_bytes >= 1_000_000 + estimate.photo_bytes);
+        assert_eq!(
+            estimate.required_free_bytes,
+            estimate.estimated_package_bytes + estimate.scratch_bytes + FREE_SPACE_MARGIN_BYTES
+        );
+        let e = estimate_package_size(MAX_DB_BYTES + 1, &photos, &RuleInput::empty())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(ERR_DB_TOO_LARGE), "{e}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn write_package_refuses_existing_output_without_touching_it() {
+        let dir = temp_dir("no-overwrite");
+        let db = dir.join("source.db");
+        synthetic_db(&db);
+        let out = dir.join("existing.rstar");
+        write_package(&db, &[], &RuleInput::empty(), &out, None, 1).unwrap();
+        let before = fs::read(&out).unwrap();
+        let e = write_package(&db, &[], &RuleInput::empty(), &out, None, 2)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("目标备份文件已存在"), "{e}");
+        assert_eq!(fs::read(&out).unwrap(), before);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn write_package_rejects_abnormal_compression_ratio_before_publishing() {
+        let dir = temp_dir("write-ratio");
+        let db = dir.join("source.db");
+        synthetic_db(&db);
+        let zeros = dir.join("zeros.bin");
+        fs::write(&zeros, vec![0u8; 300 * 1024]).unwrap();
+        let photos = [PhotoInput {
+            key: "zeros".to_string(),
+            path: zeros,
+        }];
+        let out = dir.join("out.rstar");
+        let e = write_package(&db, &photos, &RuleInput::empty(), &out, None, 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(ERR_COMPRESSION_RATIO), "{e}");
+        assert!(!out.exists());
         let _ = fs::remove_dir_all(dir);
     }
 }

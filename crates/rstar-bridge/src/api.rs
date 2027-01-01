@@ -6737,6 +6737,25 @@ pub struct RstarBackupDto {
     pub rule_subscription_count: i64,
 }
 
+/// 下一次 `.rstar` 备份的磁盘空间估算（只读元数据，不生成临时文件）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RstarBackupEstimateDto {
+    /// 源库字节数（含未 checkpoint 的 WAL）
+    pub db_bytes: i64,
+    /// 将入包照片字节数
+    pub photo_bytes: i64,
+    /// 将入包规则字节数
+    pub rules_bytes: i64,
+    /// 将入包照片数
+    pub photo_count: i64,
+    /// 包文件保守估算（未压缩源数据 + ZIP 条目开销 + manifest 估算）
+    pub estimated_package_bytes: i64,
+    /// 写包期间同目录两份 DB 临时副本的峰值估算
+    pub scratch_bytes: i64,
+    /// 建议可用空间下限（包估算 + 临时副本 + 64 MiB 余量）
+    pub required_free_bytes: i64,
+}
+
 /// `.rstar` 恢复预检结果（不含口令/照片内容）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RstarRestorePreviewDto {
@@ -6797,7 +6816,7 @@ pub(crate) fn rstar_paths(
 #[allow(dead_code)]
 pub(crate) fn current_photos(
     photo_root: &std::path::Path,
-) -> Result<Vec<(String, Vec<u8>)>, BridgeError> {
+) -> Result<Vec<(String, std::path::PathBuf)>, BridgeError> {
     crate::api_impl::backup::current_photos(photo_root)
 }
 
@@ -6806,7 +6825,7 @@ pub(crate) fn current_photos(
 pub(crate) fn collect_photo_files(
     base: &std::path::Path,
     dir: &std::path::Path,
-    out: &mut Vec<(String, Vec<u8>)>,
+    out: &mut Vec<(String, std::path::PathBuf)>,
 ) -> Result<(), BridgeError> {
     crate::api_impl::backup::collect_photo_files(base, dir, out)
 }
@@ -6827,8 +6846,8 @@ pub(crate) fn map_rstar_bridge_error(e: BridgeError) -> BridgeError {
 }
 
 pub(crate) struct BackupRules {
-    pub(crate) override_bytes: Option<Vec<u8>>,
-    pub(crate) subscriptions: Vec<(String, Vec<u8>)>,
+    pub(crate) override_path: Option<std::path::PathBuf>,
+    pub(crate) subscriptions: Vec<(String, std::path::PathBuf)>,
 }
 #[allow(dead_code)]
 pub(crate) fn rule_slot_error(code: &str) -> BridgeError {
@@ -6839,7 +6858,7 @@ pub(crate) fn rule_slot_error(code: &str) -> BridgeError {
 pub(crate) fn read_managed_file_for_backup(
     path: &std::path::Path,
     limit: u64,
-) -> Result<Option<Vec<u8>>, BridgeError> {
+) -> Result<Option<(std::path::PathBuf, u64)>, BridgeError> {
     crate::api_impl::backup::read_managed_file_for_backup(path, limit)
 }
 
@@ -6859,6 +6878,14 @@ pub fn create_rstar_backup(
     now_ms: i64,
 ) -> Result<RstarBackupDto, BridgeError> {
     crate::api_impl::backup::create_rstar_backup(dir, password, now_ms)
+}
+
+/// 估算下一次 `.rstar` 备份的磁盘空间需求（字节）；不读照片内容、不写盘。
+///
+/// Dart 侧用 `storageFreeBytes` 与 `required_free_bytes` 比较后再开始写包；
+/// 超域上限时返回与写包一致的稳定错误码（如 `backup_photo_too_large`）。
+pub fn estimate_rstar_backup() -> Result<RstarBackupEstimateDto, BridgeError> {
+    crate::api_impl::backup::estimate_rstar_backup()
 }
 
 /// 预检 `.rstar`：验证/解密到私有暂存并返回摘要；不写活库。
@@ -19133,7 +19160,7 @@ mod tests {
             photos[0].0,
             "book_1/panel_abcdef0123456789abcdef0123456789_0.jpg"
         );
-        assert_eq!(photos[0].1, b"final");
+        assert_eq!(std::fs::read(&photos[0].1).unwrap(), b"final");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -22527,18 +22554,27 @@ mod tests {
         subs: &[(&str, &[u8])],
         password: Option<&str>,
     ) {
-        let inputs: Vec<rstar_storage::backup_package::RuleSubscriptionInput<'_>> = subs
+        let input_dir = pkg.with_extension("inputs");
+        std::fs::create_dir_all(input_dir.join("subscriptions")).unwrap();
+        let override_path = ov.map(|bytes| {
+            let path = input_dir.join("auto_overrides.ini");
+            std::fs::write(&path, bytes).unwrap();
+            path
+        });
+        let inputs: Vec<rstar_storage::backup_package::RuleSubscriptionInput> = subs
             .iter()
-            .map(
-                |(n, b)| rstar_storage::backup_package::RuleSubscriptionInput {
-                    file_name: n,
-                    bytes: b,
-                },
-            )
+            .map(|(n, b)| {
+                let path = input_dir.join("subscriptions").join(n);
+                std::fs::write(&path, b).unwrap();
+                rstar_storage::backup_package::RuleSubscriptionInput {
+                    file_name: (*n).to_string(),
+                    path,
+                }
+            })
             .collect();
         let input = rstar_storage::backup_package::RuleInput {
-            override_bytes: ov,
-            subscriptions: &inputs,
+            override_path,
+            subscriptions: inputs,
         };
         rstar_storage::backup_package::write_package(
             src_db,
@@ -22630,6 +22666,102 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
                 .unwrap();
         assert_eq!(plain_manifest.version, 4);
         assert_eq!(plain_manifest.rule_subscription_count(), 1);
+        drop(_guard);
+    }
+
+    #[test]
+    fn rstar_backup_collects_detail_photos_and_member_avatars() {
+        let root = unique_temp_dir("b1a-avatar");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let gen_photos = live.join("rstar-photos/gen-1/photos/book_1");
+        std::fs::create_dir_all(&gen_photos).unwrap();
+        std::fs::write(live.join("rstar-photos/CURRENT"), "gen-1").unwrap();
+        std::fs::write(gen_photos.join("detail.jpg"), b"detail-bytes").unwrap();
+        std::fs::write(gen_photos.join("avatar.png"), b"avatar-bytes").unwrap();
+        std::fs::write(gen_photos.join("orphan.jpg"), b"orphan-bytes").unwrap();
+        with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO members(book_id, name, avatar_path)
+                 VALUES (1, '合成成员', 'book_1/avatar.png')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO details(book_id, detail_type, time_ms, amount_cents, img_json)
+                 VALUES (1, 0, 1000, 100, '{\"s\":[\"book_1/detail.jpg\"]}')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let out_dir = root.join("backups");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let estimate = estimate_rstar_backup().unwrap();
+        assert_eq!(estimate.photo_count, 2);
+        assert!(estimate.photo_bytes > 0);
+        assert_eq!(
+            estimate.required_free_bytes,
+            estimate.estimated_package_bytes
+                + estimate.scratch_bytes
+                + i64::try_from(rstar_storage::backup_package::FREE_SPACE_MARGIN_BYTES).unwrap()
+        );
+        let dto = create_rstar_backup(
+            out_dir.to_string_lossy().to_string(),
+            None,
+            1_700_000_100_000,
+        )
+        .unwrap();
+        assert_eq!(dto.photo_count, 2);
+        let pkg = std::path::PathBuf::from(&dto.path);
+        let manifest = rstar_storage::backup_package::verify_package(&pkg, None).unwrap();
+        let keys: Vec<&str> = manifest.photos.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec!["book_1/avatar.png", "book_1/detail.jpg"],
+            "本地 .rstar 只收被引用的明细图与成员头像"
+        );
+        let extracted = root.join("extracted-photos");
+        rstar_storage::backup_package::extract_photos(&pkg, None, &extracted).unwrap();
+        assert_eq!(
+            std::fs::read(extracted.join("book_1/avatar.png")).unwrap(),
+            b"avatar-bytes"
+        );
+        assert_eq!(
+            std::fs::read(extracted.join("book_1/detail.jpg")).unwrap(),
+            b"detail-bytes"
+        );
+        assert!(!extracted.join("book_1/orphan.jpg").exists());
+        drop(_guard);
+    }
+
+    #[test]
+    fn rstar_backup_same_second_appends_suffix_and_never_overwrites() {
+        let root = unique_temp_dir("b1a-collision");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let out_dir = root.join("backups");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let now_ms = 1_700_000_100_000;
+        let first =
+            create_rstar_backup(out_dir.to_string_lossy().to_string(), None, now_ms).unwrap();
+        assert_eq!(first.name, "rstar-backup-20231114-221500.rstar");
+        assert_eq!(first.created_ms, now_ms);
+        let first_bytes = std::fs::read(&first.path).unwrap();
+        let second =
+            create_rstar_backup(out_dir.to_string_lossy().to_string(), None, now_ms).unwrap();
+        assert_eq!(second.name, "rstar-backup-20231114-221500-1.rstar");
+        assert_eq!(second.created_ms, now_ms);
+        assert!(std::path::Path::new(&first.path).is_file());
+        assert!(std::path::Path::new(&second.path).is_file());
+        assert_eq!(
+            std::fs::read(&first.path).unwrap(),
+            first_bytes,
+            "同秒第二次备份不得覆盖第一份"
+        );
         drop(_guard);
     }
 
