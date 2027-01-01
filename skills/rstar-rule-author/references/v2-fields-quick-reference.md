@@ -117,7 +117,7 @@
 | 吞空格日期 | `time.kind: "builtinPage"` | 支持 `YYYY-MM-DD`/`YYYY/MM/DD`/`YYYY年M月D日` + 可选秒；`YYYY-MM-DDHH:MM:SS` 合并行也能解析，按 `utcOffsetMs` 算本地时间；OCR 规则 `emit.timeFallback` 必须 `reject` |
 | 版本差异 | 规则 `version` 可省 | 无版本差异不加 `version`，避免未知版本 `version_not_matched`；需要时配通用兜底（见 [v2-multi-version 模板](../templates/v2-multi-version.json)） |
 | 手动 OCR 与自动通知 | 不重复建规则 | 同一笔已有 `notice` 规则命中就不再叠 `ocr` 规则；OCR 返回的 `activity` 可能滞后，不要写进 OCR `when` |
-| 通知金额 / 状态 | `extract.kind: "notificationAmount"`；`when` 用 `contains` 收紧 | 状态词（支付成功/已支付/扣款成功）先收紧；`notification_gate` 拒绝词（退款/待支付/失败/提现/转出/充值/转入/额度/先用后付等）属硬闸门，**不能靠 `when` 绕过**（详见 [troubleshooting.md](troubleshooting.md)） |
+| 通知金额 / 状态 | `extract.kind: "notificationAmount"`；`when` 用 `contains` 收紧 | 状态词（支付成功/已支付/扣款成功）先收紧；`notification_gate` 的 `NOTIF_DENY_STATUS` 28 词属硬闸门，**不能靠 `when` 绕过**：其中仅「转入」在命中 `NOTIF_RECEIVE_STRONG`（已成功收款/收款成功/收款到账）时定向豁免，其余 27 词任何情况绝不豁免，且命中强收款词时营销词也一并豁免（详见 [troubleshooting.md](troubleshooting.md)） |
 | 默认账户 | `emit.accountFrom`/`accountTo` 留空 | 不猜账户名，交 App 处理 |
 
 ## 常见错误码速查

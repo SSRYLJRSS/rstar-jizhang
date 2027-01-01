@@ -175,10 +175,16 @@ Skill 自带 4 个纯 v2 模板，复制最接近的一个为 `work/pack.v2.json
 **通知（notice）配方**：`notice.texts` 是通知标题+正文拼接，`notice.title` / `notice.body` 分别取标题与
 正文；金额用 `extract.kind: "notificationAmount"`（已覆盖 `¥`/`元`/千分位等常见形态），状态词先在 `when`
 里用 `contains` 收紧（如「支付成功」「已支付」「扣款成功」），再到 `emit.pageKind` 指定 `PaySuccess` 等。
-`notification_gate` 是引擎硬闸门：命中「退款 / 待支付 / 失败 / 提现 / 转出 / 充值 / 转入 / 额度 / 先用后付」
-等拒绝词或营销词（优惠券/红包/立减/满减/抽奖/积分…）会直接判 `notification_gate`，**不能靠 `when` 绕过**；
-支付宝收款通知正文若含「已转入余额」会被「转入」误杀，需如实告知用户或改走 a11y/ocr，详见
-[troubleshooting.md](troubleshooting.md)。
+`notification_gate` 是引擎硬闸门：命中拒绝词或营销词会直接判 `notification_gate`，**不能靠 `when` 绕过**。
+`NOTIF_DENY_STATUS` 共 28 词
+（「退款 / 退回 / 待支付 / 待付款 / 未支付 / 支付失败 / 付款失败 / 交易失败 / 交易关闭 / 订单已关闭 /
+已取消 / 验证码 / 物流 / 派送 / 签收 / 发货 / 账单提醒 / 还款 / 提现 / 转出 / 取出 / 充值 / 转入 / 提额 /
+额度 / 报告 / 收益 / 先用后付」）：其中**仅「转入」在命中 `NOTIF_RECEIVE_STRONG`（「已成功收款 / 收款成功 /
+收款到账」）时定向豁免**，其余 27 词在任何情况下绝不豁免（即使同时命中强收款词也照常拒绝）。命中强收款词
+（或正向支出词）时营销词（优惠券/红包/立减/满减/抽奖/积分…，共 7 词）也一并豁免；否则营销词直接判
+`notification_gate`。强收款词不含「入账」「的收入」，理财/基金自动转入（如含「已入账」）、余额宝/零钱通
+转入、零钱提现等仍会被拦；支付宝收款通知正文「已转入余额 会员海报免费领>>」因命中「已成功收款」可正常
+过闸并命中 `notice` 规则。详见 [troubleshooting.md](troubleshooting.md)。
 
 ## 7. 校验与模拟
 
