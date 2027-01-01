@@ -1,8 +1,8 @@
 // 自动记账设置页的纯展示组件。
 //
-// 页面按「自动入账统计、总开关与通知、系统授权与诊断、记账规则与默认设置、
-// 记录与草稿、Skill 下载」分组展示；逐应用开关在规则管理页，草稿与历史记录
-// 通过独立入口进入详情页。
+// 页面按「自动入账统计、运行与通知、规则与支持应用、记录与草稿、
+// 系统授权与诊断、自动记账规则 Skill」分组展示；同一大项的设置合并在一张
+// 卡片内。逐应用开关在规则管理页，草稿与历史记录通过独立入口进入详情页。
 //
 // 本文件不读 bridge、不读平台通道；所有数据和回调由页面注入，测试直接合成数据。
 library;
@@ -100,6 +100,24 @@ class AutoBookkeepingView extends StatelessWidget {
 
   /// 通知渠道警告行定位 key。
   static const Key channelWarningRowKey = Key('auto_channel_warning_row');
+
+  /// 自动入账统计卡片定位 key。
+  static const Key statsCardKey = Key('auto_stats_card');
+
+  /// 自动总开关与通知合并卡片定位 key。
+  static const Key runNotificationsCardKey = Key('auto_run_notifications_card');
+
+  /// 规则与支持应用合并卡片定位 key。
+  static const Key rulesTargetsCardKey = Key('auto_rules_targets_card');
+
+  /// 记录与草稿卡片定位 key。
+  static const Key recordsCardKey = Key('auto_records_card');
+
+  /// 系统授权与诊断卡片定位 key。
+  static const Key systemStatusCardKey = Key('auto_system_status_card');
+
+  /// 自动记账规则 Skill 卡片定位 key。
+  static const Key skillCardKey = Key('auto_rule_skill_card');
 
   /// 设置与计数。
   final AutoSettingsDto settings;
@@ -246,20 +264,19 @@ class AutoBookkeepingView extends StatelessWidget {
           _nonRmbCard(context, s),
           const SizedBox(height: Tokens.s12),
         ],
-        _sectionHeader(s.autoStatsTitle, compact: compact),
+        _sectionHeader(s.autoStatsTitle, first: true),
         _statsCard(context, s),
-        _autoCard(context, s, compact: compact),
-        _notificationsCard(context, s, compact: compact),
-        _sectionHeader(s.autoSystemStatusTitle, compact: compact),
-        _systemStatusCard(context, s, compact: compact),
-        _sectionHeader(s.autoRulesSectionTitle, compact: compact),
-        _rulesEntryCard(context, s, compact: compact),
-        _targetsCard(context, s, compact: compact),
-        _sectionHeader(s.autoRecordsTitle, compact: compact),
+        _sectionHeader(s.autoRunNotificationsTitle),
+        _runNotificationsCard(context, s, compact: compact),
+        _sectionHeader(s.autoRulesSectionTitle),
+        _rulesTargetsCard(context, s, compact: compact),
+        _sectionHeader(s.autoRecordsTitle),
         _recordsCard(context, s, compact: compact),
-        const SizedBox(height: Tokens.s12),
+        _sectionHeader(s.autoSystemStatusTitle),
+        _systemStatusCard(context, s, compact: compact),
+        const SizedBox(height: Tokens.s16),
         const AppCard(
-          key: ValueKey<String>('auto_rule_skill_card'),
+          key: skillCardKey,
           padding: EdgeInsets.zero,
           child: RuleAuthorSkillCard(),
         ),
@@ -267,10 +284,10 @@ class AutoBookkeepingView extends StatelessWidget {
     );
   }
 
-  Widget _sectionHeader(String title, {required bool compact}) => SectionHeader(
+  Widget _sectionHeader(String title, {bool first = false}) => SectionHeader(
     title,
-    padding: compact
-        ? const EdgeInsets.fromLTRB(Tokens.s4, Tokens.s8, Tokens.s4, Tokens.s4)
+    padding: first
+        ? const EdgeInsets.fromLTRB(Tokens.s4, Tokens.s8, Tokens.s4, Tokens.s8)
         : const EdgeInsets.fromLTRB(
             Tokens.s4,
             Tokens.s16,
@@ -364,7 +381,7 @@ class AutoBookkeepingView extends StatelessWidget {
     );
   }
 
-  Widget _autoCard(
+  Widget _runNotificationsCard(
     BuildContext context,
     RstarStrings s, {
     required bool compact,
@@ -378,6 +395,7 @@ class AutoBookkeepingView extends StatelessWidget {
         ? scheme.onSurfaceVariant
         : (paused ? scheme.tertiary : scheme.primary);
     return AppCard(
+      key: runNotificationsCardKey,
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
       child: Column(
         children: <Widget>[
@@ -428,56 +446,7 @@ class AutoBookkeepingView extends StatelessWidget {
                         )
                 : null,
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _statsCard(BuildContext context, RstarStrings s) {
-    final theme = Theme.of(context);
-    Widget cell(String label, int value) => Expanded(
-      child: Column(
-        children: <Widget>[
-          Text(
-            '$value',
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: Tokens.s4),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-    return AppCard(
-      padding: const EdgeInsets.all(Tokens.s16),
-      child: Row(
-        children: <Widget>[
-          cell(s.autoStatDay, settings.todayCount.toInt()),
-          cell(s.autoStatMonth, settings.monthCount.toInt()),
-          cell(s.autoStatTotal, settings.totalCount.toInt()),
-        ],
-      ),
-    );
-  }
-
-  Widget _notificationsCard(
-    BuildContext context,
-    RstarStrings s, {
-    required bool compact,
-  }) {
-    final scheme = Theme.of(context).colorScheme;
-    return AppCard(
-      padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-      child: Column(
-        children: <Widget>[
+          _cardDivider(context),
           GroupedListTile(
             key: entrySwitchRowKey,
             icon: Icons.notifications_active_outlined,
@@ -531,6 +500,52 @@ class AutoBookkeepingView extends StatelessWidget {
     );
   }
 
+  Widget _statsCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    Widget cell(String label, int value) => Expanded(
+      child: Column(
+        children: <Widget>[
+          Text(
+            '$value',
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: Tokens.s4),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+    Widget divider() => SizedBox(
+      height: Tokens.s32,
+      child: VerticalDivider(
+        width: Tokens.s16,
+        thickness: Tokens.borderWidth,
+        color: Tokens.hairlineOf(context),
+      ),
+    );
+    return AppCard(
+      key: statsCardKey,
+      padding: const EdgeInsets.all(Tokens.s16),
+      child: Row(
+        children: <Widget>[
+          cell(s.autoStatDay, settings.todayCount.toInt()),
+          divider(),
+          cell(s.autoStatMonth, settings.monthCount.toInt()),
+          divider(),
+          cell(s.autoStatTotal, settings.totalCount.toInt()),
+        ],
+      ),
+    );
+  }
+
   Widget _systemStatusCard(
     BuildContext context,
     RstarStrings s, {
@@ -548,6 +563,7 @@ class AutoBookkeepingView extends StatelessWidget {
               ? scheme.onSurfaceVariant
               : scheme.error);
     return AppCard(
+      key: systemStatusCardKey,
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
       child: Column(
         children: <Widget>[
@@ -604,7 +620,7 @@ class AutoBookkeepingView extends StatelessWidget {
     );
   }
 
-  Widget _targetsCard(
+  Widget _rulesTargetsCard(
     BuildContext context,
     RstarStrings s, {
     required bool compact,
@@ -615,9 +631,20 @@ class AutoBookkeepingView extends StatelessWidget {
         ? _accountName(settings.defaultAccountId.toInt())
         : s.autoAccountNone;
     return AppCard(
+      key: rulesTargetsCardKey,
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
       child: Column(
         children: <Widget>[
+          GroupedListTile(
+            key: const ValueKey<String>('auto_rules_entry'),
+            icon: Icons.rule,
+            title: s.autoRulesEntry,
+            subtitle: s.autoRulesEntrySummary,
+            padding: _tilePadding(compact),
+            showChevron: true,
+            onTap: busy || onOpenRules == null ? null : onOpenRules,
+          ),
+          _cardDivider(context),
           GroupedListTile(
             key: const ValueKey<String>('auto_book_row'),
             icon: Icons.menu_book_outlined,
@@ -653,25 +680,6 @@ class AutoBookkeepingView extends StatelessWidget {
     );
   }
 
-  Widget _rulesEntryCard(
-    BuildContext context,
-    RstarStrings s, {
-    required bool compact,
-  }) {
-    return AppCard(
-      padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-      child: GroupedListTile(
-        key: const ValueKey<String>('auto_rules_entry'),
-        icon: Icons.rule,
-        title: s.autoRulesEntry,
-        subtitle: s.autoRulesEntrySummary,
-        padding: _tilePadding(compact),
-        showChevron: true,
-        onTap: busy || onOpenRules == null ? null : onOpenRules,
-      ),
-    );
-  }
-
   Widget _recordsCard(
     BuildContext context,
     RstarStrings s, {
@@ -680,6 +688,7 @@ class AutoBookkeepingView extends StatelessWidget {
     final canOpenDrafts = drafts.isNotEmpty && onOpenDrafts != null;
     final canOpenSaved = saved.isNotEmpty && onOpenSavedList != null;
     return AppCard(
+      key: recordsCardKey,
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
       child: Column(
         children: <Widget>[

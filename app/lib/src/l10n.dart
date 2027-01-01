@@ -1928,6 +1928,9 @@ abstract class RstarStrings {
   /// 无障碍已开启时的预览入口说明。
   String get autoPreviewHint;
 
+  /// 自动记账页：运行与通知分组标题。
+  String get autoRunNotificationsTitle;
+
   // ---- 备份 / 导入导出（WP-23b） ----
   // ---- 多币种 schema v11 升级提示（ADR-0077） ----
   /// 一次性升级提示标题。
@@ -8302,6 +8305,8 @@ class RstarStringsZh extends RstarStrings {
   String get autoPreviewPanel => '预览悬浮窗';
   @override
   String get autoPreviewHint => '点击在屏幕上预览记账卡片';
+  @override
+  String get autoRunNotificationsTitle => '运行与通知';
 
   // ---- 备份 / 导入导出（WP-23b） ----
   @override
@@ -14138,6 +14143,8 @@ class RstarStringsEn extends RstarStrings {
   String get autoPreviewPanel => 'Preview panel';
   @override
   String get autoPreviewHint => 'Preview the floating card';
+  @override
+  String get autoRunNotificationsTitle => 'Run & notifications';
 
   // ---- Backup / import-export (WP-23b) ----
   @override

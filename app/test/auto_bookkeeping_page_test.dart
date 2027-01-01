@@ -13,6 +13,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/components/app_card.dart';
+import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
+import 'package:rstar_flutter/src/design/components/section_header.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_view.dart';
@@ -64,6 +67,9 @@ AutoPageData _data({
   bool paused = false,
   bool permission = true,
   bool channel = true,
+  bool targetBookDeleted = false,
+  String targetBookName = '',
+  bool legacyAuditReadOnly = false,
   int defaultAccountId = 0,
   int today = 13,
   int month = 27,
@@ -75,8 +81,8 @@ AutoPageData _data({
   ],
 }) => AutoPageData(
   settings: AutoSettingsDto(
-    targetBookDeleted: false,
-    targetBookName: '',
+    targetBookDeleted: targetBookDeleted,
+    targetBookName: targetBookName,
     enabled: enabled,
     notify: true,
     bookId: 1,
@@ -90,7 +96,7 @@ AutoPageData _data({
   apps: _apps,
   saved: saved,
   drafts: drafts,
-  books: const <BookDto>[
+  books: <BookDto>[
     BookDto(
       id: 1,
       name: '日常账本',
@@ -103,7 +109,7 @@ AutoPageData _data({
       displayCurrencySymbol: '¥',
       displayCurrencyDecimals: 2,
       currencyAudit: 0,
-      legacyAuditReadOnly: false,
+      legacyAuditReadOnly: legacyAuditReadOnly,
     ),
   ],
   accounts: accounts,
@@ -192,8 +198,8 @@ class _FakeGateway implements AutoBookkeepingGateway {
     final current = data.settings;
     data = AutoPageData(
       settings: AutoSettingsDto(
-        targetBookDeleted: false,
-        targetBookName: '',
+        targetBookDeleted: current.targetBookDeleted,
+        targetBookName: current.targetBookName,
         enabled: enabled,
         notify: notify,
         bookId: bookId,
@@ -933,7 +939,7 @@ void main() {
     );
   });
 
-  testWidgets('页面顺序：统计→总开关→通知→系统授权→规则→记账设置→记录与草稿→Skill 置底', (tester) async {
+  testWidgets('页面顺序：统计→运行与通知→规则与支持应用→记录与草稿→系统授权与诊断→Skill 置底', (tester) async {
     _useTallSurface(tester);
     final gateway = _FakeGateway(_data(enabled: true, accessibility: true));
     await tester.pumpWidget(
@@ -948,31 +954,384 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    double top(Finder finder) => tester.getTopLeft(finder).dy;
-    final ordered = <Finder>[
-      find.text('自动入账统计'),
-      find.byKey(AutoBookkeepingView.autoSwitchKey),
-      find.byKey(AutoBookkeepingView.entrySwitchRowKey),
-      find.text('系统授权与诊断'),
-      find.byKey(const ValueKey<String>('auto_rules_entry')),
-      find.byKey(const ValueKey<String>('auto_book_row')),
-      find.text('记录与草稿'),
-      find.byKey(AutoBookkeepingView.draftsEntryKey),
-      find.byKey(const ValueKey<String>('auto_rule_skill_card')),
+    const zh = RstarStringsZh();
+    final cards = <Key>[
+      AutoBookkeepingView.statsCardKey,
+      AutoBookkeepingView.runNotificationsCardKey,
+      AutoBookkeepingView.rulesTargetsCardKey,
+      AutoBookkeepingView.recordsCardKey,
+      AutoBookkeepingView.systemStatusCardKey,
+      AutoBookkeepingView.skillCardKey,
     ];
-    for (final finder in ordered) {
-      expect(finder, findsOneWidget);
+    for (final key in cards) {
+      expect(find.byKey(key), findsOneWidget, reason: '$key');
+      expect(tester.widget(find.byKey(key)), isA<AppCard>());
     }
-    for (var i = 1; i < ordered.length; i++) {
+    for (var i = 1; i < cards.length; i++) {
+      final prev = tester.getRect(find.byKey(cards[i - 1]));
+      final next = tester.getRect(find.byKey(cards[i]));
       expect(
-        top(ordered[i]),
-        greaterThan(top(ordered[i - 1])),
-        reason: '顺序 ${i - 1}→$i',
+        next.top,
+        greaterThan(prev.bottom),
+        reason: '顺序 ${cards[i - 1]}→${cards[i]}',
+      );
+      expect(
+        next.top - prev.bottom,
+        greaterThanOrEqualTo(Tokens.s16),
+        reason: '卡片之间不得贴死 ${cards[i - 1]}→${cards[i]}',
       );
     }
-    // 通知与默认设置分别并入总开关段/记账规则段，不再单独占分组标题。
+    // 页面可视顺序中的关键行顺序也保持一致。
+    final orderedRows = <Finder>[
+      find.byKey(AutoBookkeepingView.autoSwitchKey),
+      find.byKey(AutoBookkeepingView.entrySwitchRowKey),
+      find.byKey(const ValueKey<String>('auto_rules_entry')),
+      find.byKey(const ValueKey<String>('auto_book_row')),
+      find.byKey(const ValueKey<String>('auto_account_row')),
+      find.byKey(AutoBookkeepingView.draftsEntryKey),
+      find.byKey(AutoBookkeepingView.accessibilityRowKey),
+      find.byKey(const ValueKey<String>('auto_rule_skill_card')),
+    ];
+    for (var i = 1; i < orderedRows.length; i++) {
+      expect(
+        tester.getTopLeft(orderedRows[i]).dy,
+        greaterThan(tester.getTopLeft(orderedRows[i - 1]).dy),
+        reason: '行顺序 ${i - 1}→$i',
+      );
+    }
+
+    // 分组头顺序与页面顺序一致，留白统一：首块顶 8dp，其余顶 16dp、底 8dp。
+    final headers = tester
+        .widgetList<SectionHeader>(find.byType(SectionHeader))
+        .toList();
+    expect(headers.length, 5);
+    expect(
+      headers.map((SectionHeader header) => header.title).toList(),
+      <String>[
+        zh.autoStatsTitle,
+        zh.autoRunNotificationsTitle,
+        zh.autoRulesSectionTitle,
+        zh.autoRecordsTitle,
+        zh.autoSystemStatusTitle,
+      ],
+    );
+    expect(
+      headers.first.padding,
+      const EdgeInsets.fromLTRB(Tokens.s4, Tokens.s8, Tokens.s4, Tokens.s8),
+    );
+    for (final header in headers.skip(1)) {
+      expect(
+        header.padding,
+        const EdgeInsets.fromLTRB(Tokens.s4, Tokens.s16, Tokens.s4, Tokens.s8),
+      );
+    }
+    final listView = tester.widget<ListView>(
+      find.descendant(
+        of: find.byType(AutoBookkeepingView),
+        matching: find.byType(ListView),
+      ),
+    );
+    expect(
+      listView.padding,
+      const EdgeInsets.fromLTRB(Tokens.s16, Tokens.s8, Tokens.s16, Tokens.s32),
+    );
+
+    // 通知与默认设置已分别并入运行/规则卡，不再单独占分组标题。
     expect(find.text('通知与快捷入口'), findsNothing);
     expect(find.text('记账设置'), findsNothing);
+  });
+
+  testWidgets('同大项合并为一卡：统计三列细竖线、各卡发丝线与行保持完整', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(_data(enabled: true, accessibility: true));
+    await tester.pumpWidget(
+      _app(
+        gateway,
+        rulesGateway: FakeAutoRulesGateway(
+          catalog: catalogDto(<RuleAppDto>[]),
+          match: const InstalledMatchResult(),
+        ),
+        subscriptionGateway: FakeAutoSubscriptionGateway(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    const zh = RstarStringsZh();
+    Finder inCard(Key key, Finder matching) =>
+        find.descendant(of: find.byKey(key), matching: matching);
+
+    final stats = AutoBookkeepingView.statsCardKey;
+    expect(inCard(stats, find.byType(VerticalDivider)), findsNWidgets(2));
+    expect(inCard(stats, find.text(zh.autoStatDay)), findsOneWidget);
+    expect(inCard(stats, find.text(zh.autoStatMonth)), findsOneWidget);
+    expect(inCard(stats, find.text(zh.autoStatTotal)), findsOneWidget);
+    expect(inCard(stats, find.text('13')), findsOneWidget);
+    expect(inCard(stats, find.text('27')), findsOneWidget);
+    expect(inCard(stats, find.text('99')), findsOneWidget);
+
+    final run = AutoBookkeepingView.runNotificationsCardKey;
+    expect(inCard(run, find.byType(Divider)), findsNWidgets(3));
+    expect(
+      inCard(run, find.byKey(AutoBookkeepingView.autoSwitchKey)),
+      findsOneWidget,
+    );
+    expect(inCard(run, find.text(zh.autoStatusRunning)), findsOneWidget);
+    expect(
+      inCard(run, find.byKey(const ValueKey<String>('auto_pause_button'))),
+      findsOneWidget,
+    );
+    expect(
+      inCard(run, find.byKey(AutoBookkeepingView.entrySwitchRowKey)),
+      findsOneWidget,
+    );
+    expect(
+      inCard(run, find.byKey(AutoBookkeepingView.entrySwitchKey)),
+      findsOneWidget,
+    );
+    expect(inCard(run, find.text(zh.autoEntryTitle)), findsOneWidget);
+    expect(inCard(run, find.text(zh.autoNotifyTitle)), findsOneWidget);
+    expect(inCard(run, find.byType(Switch)), findsNWidgets(3));
+
+    final rules = AutoBookkeepingView.rulesTargetsCardKey;
+    expect(inCard(rules, find.byType(Divider)), findsNWidgets(3));
+    expect(
+      inCard(rules, find.byKey(const ValueKey<String>('auto_rules_entry'))),
+      findsOneWidget,
+    );
+    expect(
+      inCard(rules, find.byKey(const ValueKey<String>('auto_book_row'))),
+      findsOneWidget,
+    );
+    expect(
+      inCard(rules, find.byKey(const ValueKey<String>('auto_account_row'))),
+      findsOneWidget,
+    );
+    expect(inCard(rules, find.text(zh.autoDraftMode)), findsOneWidget);
+    expect(inCard(rules, find.byType(Switch)), findsOneWidget);
+
+    final records = AutoBookkeepingView.recordsCardKey;
+    expect(inCard(records, find.byType(Divider)), findsNWidgets(1));
+    expect(
+      inCard(records, find.byKey(AutoBookkeepingView.draftsEntryKey)),
+      findsOneWidget,
+    );
+    expect(
+      inCard(records, find.byKey(AutoBookkeepingView.savedEntryKey)),
+      findsOneWidget,
+    );
+
+    final system = AutoBookkeepingView.systemStatusCardKey;
+    expect(inCard(system, find.byType(Divider)), findsNWidgets(3));
+    expect(
+      inCard(system, find.byKey(AutoBookkeepingView.accessibilityRowKey)),
+      findsOneWidget,
+    );
+    expect(
+      inCard(
+        system,
+        find.byKey(AutoBookkeepingView.notificationListenerRowKey),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      inCard(system, find.byKey(AutoBookkeepingView.previewRowKey)),
+      findsOneWidget,
+    );
+    expect(inCard(system, find.text(zh.autoDiagEntry)), findsOneWidget);
+
+    final skill = AutoBookkeepingView.skillCardKey;
+    expect(inCard(skill, find.byType(Divider)), findsNothing);
+    expect(inCard(skill, find.text(zh.autoRuleSkillTitle)), findsOneWidget);
+
+    // 主页恰好 6 张 AppCard，没有残留的独立通知/默认设置/规则入口卡。
+    expect(find.byType(AppCard), findsNWidgets(6));
+  });
+
+  testWidgets('条件警告显隐与开关回调不变：权限/渠道告警并入运行卡，目标账本横幅保留', (tester) async {
+    _useTallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[]),
+      match: const InstalledMatchResult(),
+    );
+    final subs = FakeAutoSubscriptionGateway();
+
+    var gateway = _FakeGateway(_data(enabled: true, accessibility: true));
+    await tester.pumpWidget(
+      _app(gateway, rulesGateway: rules, subscriptionGateway: subs),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(AutoBookkeepingView.permissionWarningRowKey),
+      findsNothing,
+    );
+    expect(find.byKey(AutoBookkeepingView.channelWarningRowKey), findsNothing);
+    expect(
+      find.byKey(AutoBookkeepingView.targetBookDeletedBannerKey),
+      findsNothing,
+    );
+    final runFinder = find.byKey(AutoBookkeepingView.runNotificationsCardKey);
+    expect(
+      find.descendant(of: runFinder, matching: find.byType(Divider)),
+      findsNWidgets(3),
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        permission: false,
+        channel: false,
+        targetBookDeleted: true,
+        targetBookName: '旧账本',
+      ),
+    );
+    await tester.pumpWidget(
+      _app(gateway, rulesGateway: rules, subscriptionGateway: subs),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(AutoBookkeepingView.targetBookDeletedBannerKey),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(AutoBookkeepingView.permissionWarningRowKey),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(AutoBookkeepingView.channelWarningRowKey),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: runFinder,
+        matching: find.byKey(AutoBookkeepingView.permissionWarningRowKey),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: runFinder,
+        matching: find.byKey(AutoBookkeepingView.channelWarningRowKey),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: runFinder, matching: find.byType(Divider)),
+      findsNWidgets(5),
+    );
+
+    await tester.tap(find.byKey(AutoBookkeepingView.permissionWarningRowKey));
+    await tester.pumpAndSettle();
+    expect(gateway.openNotificationSettingsCalls, 1);
+    await tester.tap(find.byKey(AutoBookkeepingView.channelWarningRowKey));
+    await tester.pumpAndSettle();
+    expect(gateway.openNotificationSettingsCalls, 2);
+
+    // 开关回调保持：自动记账、通知栏总开关、记账后通知、先存草稿。
+    await tester.tap(find.byKey(AutoBookkeepingView.autoSwitchKey));
+    await tester.pumpAndSettle();
+    expect(gateway.saveCalls, 1);
+    expect(
+      tester
+          .widget<Switch>(find.byKey(AutoBookkeepingView.autoSwitchKey))
+          .value,
+      isFalse,
+    );
+
+    await tester.tap(find.byKey(AutoBookkeepingView.entrySwitchKey));
+    await tester.pumpAndSettle();
+    expect(gateway.entryCalls, 1);
+    expect(
+      tester
+          .widget<Switch>(find.byKey(AutoBookkeepingView.entrySwitchKey))
+          .value,
+      isFalse,
+    );
+    expect(
+      tester
+          .widget<Switch>(find.byKey(AutoBookkeepingView.autoSwitchKey))
+          .value,
+      isFalse,
+    );
+    expect(find.text(RstarStringsZh().autoEntryOffTitle), findsOneWidget);
+    await tester.tap(find.text(RstarStringsZh().ok));
+    await tester.pumpAndSettle();
+
+    final notifySwitch = find.descendant(
+      of: find.ancestor(
+        of: find.text(RstarStringsZh().autoNotifyTitle),
+        matching: find.byType(GroupedListTile),
+      ),
+      matching: find.byType(Switch),
+    );
+    expect(tester.widget<Switch>(notifySwitch).value, isTrue);
+    await _tapVisible(tester, notifySwitch);
+    expect(tester.widget<Switch>(notifySwitch).value, isFalse);
+    expect(gateway.saveCalls, 2);
+
+    final draftSwitch = find.descendant(
+      of: find.ancestor(
+        of: find.text(RstarStringsZh().autoDraftMode),
+        matching: find.byType(GroupedListTile),
+      ),
+      matching: find.byType(Switch),
+    );
+    expect(tester.widget<Switch>(draftSwitch).value, isTrue);
+    await _tapVisible(tester, draftSwitch);
+    expect(tester.widget<Switch>(draftSwitch).value, isFalse);
+    expect(gateway.saveCalls, 3);
+  });
+
+  testWidgets('360dp 宽屏 @2.0x 中英文：含全部警告与合并卡滚动全程不溢出', (tester) async {
+    for (final (String locale, RstarStrings strings)
+        in <(String, RstarStrings)>[
+          ('zh', const RstarStringsZh()),
+          ('en', const RstarStringsEn()),
+        ]) {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _FakeGateway(
+        _data(
+          enabled: true,
+          accessibility: false,
+          permission: false,
+          channel: false,
+          targetBookDeleted: true,
+          targetBookName: '旧账本',
+          legacyAuditReadOnly: true,
+          drafts: <AutoDraftDto>[_draft()],
+        ),
+      );
+      await tester.pumpWidget(
+        _app(
+          gateway,
+          locale: locale,
+          textScale: 2.0,
+          rulesGateway: FakeAutoRulesGateway(
+            catalog: catalogDto(<RuleAppDto>[]),
+            match: const InstalledMatchResult(),
+          ),
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '$locale 首屏');
+
+      for (var step = 0; step < 6; step++) {
+        await tester.drag(find.byType(ListView).first, const Offset(0, -700));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '$locale 滚动 $step');
+      }
+      expect(find.text(strings.autoRuleSkillTitle), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets('页面置底展示紧凑单行规则编写 Skill 卡片，仅复制 GitHub 链接', (tester) async {
