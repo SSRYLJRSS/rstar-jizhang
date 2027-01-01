@@ -66,6 +66,37 @@ void main() {
     }
   });
 
+  test('默认浅色主色锁定为 fromSeed 生成值，主色柔底对 primary 文字达到 AA（浅/深/自选 seed）', () {
+    final pure = ColorScheme.fromSeed(seedColor: Tokens.seed);
+    expect(pure.primary, const Color(0xFF3F5F90));
+    expect(buildLightTheme().colorScheme.primary, pure.primary);
+    for (final seed in <Color>[...Tokens.categoryPalette, Tokens.seed]) {
+      for (final dark in <bool>[false, true]) {
+        final scheme = dark
+            ? buildDarkTheme(seedColor: seed).colorScheme
+            : buildLightTheme(seedColor: seed).colorScheme;
+        final softOnSurface = Color.alphaBlend(
+          scheme.primary.withValues(alpha: Tokens.alphaMedium),
+          scheme.surface,
+        );
+        final softOnContainer = Color.alphaBlend(
+          scheme.primary.withValues(alpha: Tokens.alphaMedium),
+          scheme.surfaceContainerHighest,
+        );
+        expect(
+          _contrast(scheme.primary, softOnSurface),
+          greaterThanOrEqualTo(4.5),
+          reason: 'primary/柔底(surface) seed=$seed dark=$dark',
+        );
+        expect(
+          _contrast(scheme.primary, softOnContainer),
+          greaterThanOrEqualTo(4.5),
+          reason: 'primary/柔底(surfaceContainerHighest) seed=$seed dark=$dark',
+        );
+      }
+    }
+  });
+
   testWidgets('默认色点恒取 Tokens.accentLight/Dark，不随自选种子色或 primary 改变', (
     tester,
   ) async {

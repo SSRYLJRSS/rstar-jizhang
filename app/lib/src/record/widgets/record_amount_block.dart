@@ -1,6 +1,7 @@
 // 共享金额区：金额大字 + 字段错误（颜色按记账类型取收支/主文字色）。
 library;
 
+import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../amount.dart';
@@ -20,6 +21,13 @@ class RecordAmountBlock extends StatelessWidget {
     this.keyboardType,
     this.hintText,
     this.error,
+    this.filledCard = false,
+    this.textAlign = TextAlign.start,
+    this.focusNode,
+    this.inputFormatters,
+    this.textInputAction,
+    this.onSubmitted,
+    this.semanticLabel,
   }) : assert(
          amount != null || controller != null,
          'RecordAmountBlock requires amount or controller',
@@ -49,6 +57,27 @@ class RecordAmountBlock extends StatelessWidget {
   /// 金额错误文案。
   final String? error;
 
+  /// 是否使用圆角浅灰卡填充样式（默认 false 保持原外观）。
+  final bool filledCard;
+
+  /// 金额文本对齐方式（默认 [TextAlign.start]）。
+  final TextAlign textAlign;
+
+  /// 内联输入焦点节点。
+  final FocusNode? focusNode;
+
+  /// 内联输入格式化器。
+  final List<TextInputFormatter>? inputFormatters;
+
+  /// 内联输入键盘动作。
+  final TextInputAction? textInputAction;
+
+  /// 内联输入提交回调。
+  final ValueChanged<String>? onSubmitted;
+
+  /// 金额输入无障碍语义标签。
+  final String? semanticLabel;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -60,11 +89,16 @@ class RecordAmountBlock extends StatelessWidget {
     final controller = this.controller;
     final Widget amountContent;
     if (controller != null) {
-      amountContent = TextField(
+      Widget field = TextField(
         key: inputKey,
         controller: controller,
+        focusNode: focusNode,
         onChanged: onChanged,
+        onSubmitted: onSubmitted,
         keyboardType: keyboardType,
+        inputFormatters: inputFormatters,
+        textInputAction: textInputAction,
+        textAlign: textAlign,
         maxLines: 1,
         style: TextStyle(
           fontSize: Tokens.fontAmount,
@@ -85,15 +119,26 @@ class RecordAmountBlock extends StatelessWidget {
           contentPadding: EdgeInsets.zero,
         ),
       );
+      final label = semanticLabel;
+      if (label != null) {
+        field = Semantics(label: label, child: field);
+      }
+      amountContent = field;
     } else {
       final state = amount!;
-      amountContent = FittedBox(
+      final alignment = switch (textAlign) {
+        TextAlign.end => Alignment.centerRight,
+        TextAlign.center => Alignment.center,
+        _ => Alignment.centerLeft,
+      };
+      Widget display = FittedBox(
         fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
+        alignment: alignment,
         child: Text(
           // 空缓冲显示 0.00（原版大字初值），输入中按原始键入回显
           state.isEmpty ? state.emptyDisplay : state.display,
           maxLines: 1,
+          textAlign: textAlign,
           // 金额大字不随「字体大小」缩放：再放大一档会挤掉同行内容。
           textScaler: TextScaler.noScaling,
           style: TextStyle(
@@ -106,7 +151,26 @@ class RecordAmountBlock extends StatelessWidget {
           ),
         ),
       );
+      final label = semanticLabel;
+      if (label != null) {
+        display = Semantics(label: label, child: display);
+      }
+      amountContent = display;
     }
+    final Widget content = filledCard
+        ? Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.s16,
+              vertical: Tokens.s12,
+            ),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: Tokens.br12,
+            ),
+            child: amountContent,
+          )
+        : amountContent;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         Tokens.s16,
@@ -117,7 +181,7 @@ class RecordAmountBlock extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(children: <Widget>[Expanded(child: amountContent)]),
+          Row(children: <Widget>[Expanded(child: content)]),
           if (error != null)
             Padding(
               padding: const EdgeInsets.only(top: Tokens.s4),

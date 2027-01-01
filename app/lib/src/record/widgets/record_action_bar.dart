@@ -1,4 +1,5 @@
-// 共享独立操作栏：自动=取消/存草稿/保存，快速=取消/保存（每个动作恰好一个入口）。
+// 共享独立操作栏：默认自动=取消/存草稿/保存，快速=取消/保存（每个动作恰好一个入口）；
+// 可选 showSaveDraft 覆盖入口显隐、pillStyle 切换胶囊两按钮样式。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +27,8 @@ class RecordActionBar extends StatelessWidget {
     this.onSaveDraft,
     this.enabled = true,
     this.saving = false,
+    this.showSaveDraft,
+    this.pillStyle = false,
     this.cancelLabel,
     this.saveDraftLabel,
     this.saveLabel,
@@ -49,6 +52,12 @@ class RecordActionBar extends StatelessWidget {
   /// 是否保存中（保存中所有动作禁用）。
   final bool saving;
 
+  /// 是否显示存草稿入口；null 时保持自动模式默认显示、快速模式隐藏。
+  final bool? showSaveDraft;
+
+  /// 是否使用圆角胶囊浅底取消 + 主色保存样式（默认 false 保持原外观）。
+  final bool pillStyle;
+
   /// 取消文案覆盖。
   final String? cancelLabel;
 
@@ -61,11 +70,15 @@ class RecordActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final scheme = Theme.of(context).colorScheme;
     final active = enabled && !saving;
     final cancel = cancelLabel ?? s.cancel;
     final save = saveLabel ?? s.save;
     final draft = saveDraftLabel ?? s.saveDraft;
-    final showDraft = mode == RecordActionBarMode.auto;
+    final showDraft = showSaveDraft ?? (mode == RecordActionBarMode.auto);
+    const minSize = Size(Tokens.touchTarget, Tokens.touchTarget);
+    const padding = EdgeInsets.symmetric(horizontal: Tokens.s8);
+    final shape = pillStyle ? const StadiumBorder() : null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         Tokens.s16,
@@ -80,8 +93,13 @@ class RecordActionBar extends StatelessWidget {
               key: const ValueKey<String>('record.action.cancel'),
               onPressed: active ? onCancel : null,
               style: TextButton.styleFrom(
-                minimumSize: const Size(Tokens.touchTarget, Tokens.touchTarget),
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                backgroundColor: pillStyle
+                    ? scheme.surfaceContainerHighest
+                    : null,
+                foregroundColor: pillStyle ? scheme.onSurface : null,
+                minimumSize: minSize,
+                padding: padding,
+                shape: shape,
               ),
               child: FittedBox(fit: BoxFit.scaleDown, child: Text(cancel)),
             ),
@@ -93,11 +111,9 @@ class RecordActionBar extends StatelessWidget {
                 key: const ValueKey<String>('record.action.saveDraft'),
                 onPressed: active ? onSaveDraft : null,
                 style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(
-                    Tokens.touchTarget,
-                    Tokens.touchTarget,
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                  minimumSize: minSize,
+                  padding: padding,
+                  shape: shape,
                 ),
                 child: FittedBox(fit: BoxFit.scaleDown, child: Text(draft)),
               ),
@@ -109,8 +125,9 @@ class RecordActionBar extends StatelessWidget {
               key: const ValueKey<String>('record.action.save'),
               onPressed: active ? onSave : null,
               style: FilledButton.styleFrom(
-                minimumSize: const Size(Tokens.touchTarget, Tokens.touchTarget),
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                minimumSize: minSize,
+                padding: padding,
+                shape: shape,
               ),
               child: FittedBox(fit: BoxFit.scaleDown, child: Text(save)),
             ),

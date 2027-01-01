@@ -188,7 +188,225 @@ class RecordCommonCategoryGrid extends StatelessWidget {
   }
 }
 
-/// 常用分类单个 chip（选中 = 主色底白字；语义带 selected/button/label）。
+/// 分类分组网格：一级组横排 chip + 当前组内分类网格（面板用）。
+///
+/// 宽度不足或单格过窄时由 4 列退化为 3 列；空组/空分类显示调用方传入的
+/// [emptyLabel] 占位，不在组件内写死文案。
+class RecordGroupedCategoryGrid extends StatelessWidget {
+  /// 创建分组分类网格。
+  const RecordGroupedCategoryGrid({
+    super.key,
+    required this.groups,
+    required this.onSelectGroup,
+    required this.onSelectCategory,
+    this.selectedGroupId,
+    this.selectedCategoryId,
+    this.emptyLabel,
+  });
+
+  /// 一级组列表（顺序即展示顺序）。
+  final List<RecordCategoryGroup> groups;
+
+  /// 当前选中一级组 id；为空或不存在时取首组。
+  final int? selectedGroupId;
+
+  /// 当前选中分类 id。
+  final int? selectedCategoryId;
+
+  /// 选择一级组回调。
+  final ValueChanged<RecordCategoryGroup> onSelectGroup;
+
+  /// 选择分类回调。
+  final ValueChanged<RecordCategory> onSelectCategory;
+
+  /// 无组或当前组无分类时的占位文案。
+  final String? emptyLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    RecordCategoryGroup? active;
+    for (final group in groups) {
+      if (group.id == selectedGroupId) {
+        active = group;
+        break;
+      }
+    }
+    active ??= groups.isEmpty ? null : groups.first;
+    final categories = active?.categories ?? const <RecordCategory>[];
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final width = constraints.maxWidth;
+        final cellWidth = (width - Tokens.s12 * 2 - Tokens.s8 * 3) / 4;
+        final columns = width < 340 || cellWidth < 76 ? 3 : 4;
+        final rows = (categories.length / columns).ceil();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s12,
+            0,
+            Tokens.s12,
+            Tokens.s12,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              if (groups.isEmpty)
+                _emptyPlaceholder(scheme)
+              else ...<Widget>[
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: <Widget>[
+                      for (var i = 0; i < groups.length; i++) ...<Widget>[
+                        if (i > 0) const SizedBox(width: Tokens.s8),
+                        _RecordGroupChip(
+                          key: ValueKey<String>(
+                            'record.groupedCategoryGroupChip.'
+                            '${groups[i].id}',
+                          ),
+                          label: groups[i].name,
+                          selected: groups[i].id == active!.id,
+                          onTap: () => onSelectGroup(groups[i]),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: Tokens.s8),
+                if (categories.isEmpty)
+                  _emptyPlaceholder(scheme)
+                else
+                  for (var row = 0; row < rows; row++) ...<Widget>[
+                    if (row > 0) const SizedBox(height: Tokens.s8),
+                    Row(
+                      children: <Widget>[
+                        for (var col = 0; col < columns; col++) ...<Widget>[
+                          if (col > 0) const SizedBox(width: Tokens.s8),
+                          Expanded(
+                            child: row * columns + col < categories.length
+                                ? RecordCategoryChip(
+                                    key: ValueKey<String>(
+                                      'record.groupedCategoryChip.'
+                                      '${categories[row * columns + col].id}',
+                                    ),
+                                    label: categories[row * columns + col].name,
+                                    selected:
+                                        categories[row * columns + col].id ==
+                                        selectedCategoryId,
+                                    tonalSelection: true,
+                                    onTap: () => onSelectCategory(
+                                      categories[row * columns + col],
+                                    ),
+                                  )
+                                : ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      minHeight: Tokens.chipHeight,
+                                    ),
+                                    child: const SizedBox.shrink(),
+                                  ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _emptyPlaceholder(ColorScheme scheme) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: Tokens.s16),
+    child: Text(
+      emptyLabel ?? '',
+      key: const ValueKey<String>('record.groupedCategoryGrid.empty'),
+      textAlign: TextAlign.center,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: Tokens.fontLabel,
+        color: scheme.onSurfaceVariant,
+      ),
+    ),
+  );
+}
+
+/// 一级组横排 chip（横滑不换行，长名截断）。
+class _RecordGroupChip extends StatelessWidget {
+  const _RecordGroupChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const StadiumBorder(),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: Tokens.touchTarget,
+              minHeight: Tokens.touchTarget,
+            ),
+            child: Align(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: AnimatedContainer(
+                duration: Tokens.chipDuration,
+                curve: Tokens.chipCurve,
+                constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s12,
+                  vertical: Tokens.s4,
+                ),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? scheme.primary.withValues(alpha: Tokens.alphaMedium)
+                      : scheme.surfaceContainerHighest,
+                  borderRadius: Tokens.brFull,
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: Tokens.s32 * 7),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: Tokens.fontLabel,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 分类单个 chip（默认选中 = 主色底白字；tonalSelection = 主色柔底 + 主色字；语义带 selected/button/label）。
 class RecordCategoryChip extends StatelessWidget {
   /// 创建分类 chip。
   const RecordCategoryChip({
@@ -196,6 +414,7 @@ class RecordCategoryChip extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.tonalSelection = false,
   });
 
   /// 分类名。
@@ -206,6 +425,9 @@ class RecordCategoryChip extends StatelessWidget {
 
   /// 点击回调。
   final VoidCallback onTap;
+
+  /// 选中态是否用主色柔底 + 主色字（默认 false 保持实底主色）。
+  final bool tonalSelection;
 
   @override
   Widget build(BuildContext context) {
@@ -250,7 +472,11 @@ class RecordCategoryChip extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: selected
-                            ? scheme.primary
+                            ? (tonalSelection
+                                  ? scheme.primary.withValues(
+                                      alpha: Tokens.alphaMedium,
+                                    )
+                                  : scheme.primary)
                             : scheme.surfaceContainerHighest,
                         borderRadius: Tokens.brFull,
                       ),
@@ -264,7 +490,9 @@ class RecordCategoryChip extends StatelessWidget {
                               ? FontWeight.w600
                               : FontWeight.w500,
                           color: selected
-                              ? scheme.onPrimary
+                              ? (tonalSelection
+                                    ? scheme.primary
+                                    : scheme.onPrimary)
                               : scheme.onSurfaceVariant,
                         ),
                       ),

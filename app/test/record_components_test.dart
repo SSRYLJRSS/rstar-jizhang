@@ -6,14 +6,18 @@
 import 'dart:async';
 import 'dart:ui' show SemanticsAction, Tristate;
 
+import 'package:flutter/services.dart'
+    show LengthLimitingTextInputFormatter, TextInputFormatter;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/amount.dart';
 import 'package:rstar_flutter/src/design/components/dual_pane_picker.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
+import 'package:rstar_flutter/src/design/components/picker_sheet.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/pages/create/create_tabs.dart';
 import 'package:rstar_flutter/src/record/model/record_kind.dart';
 import 'package:rstar_flutter/src/record/model/record_models.dart';
 import 'package:rstar_flutter/src/record/pickers/account_picker.dart';
@@ -991,5 +995,536 @@ void main() {
       findsNothing,
     );
     handle.dispose();
+  });
+
+  testWidgets('RecordAmountBlock 新可选参数：填充卡/对齐/焦点/格式化/提交/语义与错误兼容', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final controller = TextEditingController(text: '12.34');
+    addTearDown(controller.dispose);
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    final submitted = <String>[];
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: RecordAmountBlock(
+            kind: EntryKind.expense,
+            controller: controller,
+            inputKey: const ValueKey<String>('test.amountFilled'),
+            hintText: '0.00',
+            error: '金额错误',
+            filledCard: true,
+            textAlign: TextAlign.end,
+            focusNode: focusNode,
+            inputFormatters: <TextInputFormatter>[
+              LengthLimitingTextInputFormatter(4),
+            ],
+            textInputAction: TextInputAction.done,
+            onSubmitted: submitted.add,
+            semanticLabel: '金额输入',
+          ),
+        ),
+      ),
+    );
+    final fieldFinder = find.byKey(const ValueKey<String>('test.amountFilled'));
+    final textField = tester.widget<TextField>(fieldFinder);
+    expect(textField.textAlign, TextAlign.end);
+    expect(textField.focusNode, focusNode);
+    expect(textField.textInputAction, TextInputAction.done);
+    expect(textField.inputFormatters, isNotNull);
+    expect(textField.decoration?.hintText, '0.00');
+    final scheme = Theme.of(tester.element(fieldFinder)).colorScheme;
+    final filled = tester.widget<Container>(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Container &&
+            w.decoration is BoxDecoration &&
+            (w.decoration! as BoxDecoration).borderRadius == Tokens.br12,
+      ),
+    );
+    final decoration = filled.decoration! as BoxDecoration;
+    expect(decoration.color, scheme.surfaceContainerHighest);
+    expect(find.bySemanticsLabel('金额输入'), findsOneWidget);
+    await tester.enterText(fieldFinder, '12345');
+    expect(controller.text, '1234');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(submitted, <String>['1234']);
+    final errorNode = tester.getSemantics(find.bySemanticsLabel('金额错误'));
+    expect(errorNode.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+    handle.dispose();
+  });
+
+  testWidgets('CreateTabs segmented 选中柔底主色与默认下划线并存', (tester) async {
+    final handle = tester.ensureSemantics();
+    var changed = -1;
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: SizedBox(
+            width: 360,
+            child: CreateTabs(
+              labels: const <String>['支出', '收入', '转账'],
+              selectedIndex: 1,
+              style: CreateTabsStyle.segmented,
+              onChanged: (i) => changed = i,
+            ),
+          ),
+        ),
+      ),
+    );
+    final scheme = Theme.of(tester.element(find.byType(CreateTabs)))
+        .colorScheme;
+    final selectedBox = tester.widget<AnimatedContainer>(
+      find.ancestor(
+        of: find.text('收入'),
+        matching: find.byType(AnimatedContainer),
+      ),
+    );
+    expect(
+      (selectedBox.decoration! as BoxDecoration).color,
+      scheme.primary.withValues(alpha: Tokens.alphaMedium),
+    );
+    expect(tester.widget<Text>(find.text('收入')).style?.color, scheme.primary);
+    expect(
+      tester.widget<Text>(find.text('支出')).style?.color,
+      scheme.onSurfaceVariant,
+    );
+    expect(
+      tester
+          .getSemantics(find.text('收入'))
+          .getSemanticsData()
+          .flagsCollection
+          .isSelected,
+      Tristate.isTrue,
+    );
+    await tester.tap(find.text('转账'));
+    await tester.pump();
+    expect(changed, 2);
+    handle.dispose();
+  });
+
+  testWidgets('RecordCategoryChip tonalSelection 柔底与默认实底均保持', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Row(
+            children: <Widget>[
+              Expanded(
+                child: RecordCategoryChip(
+                  label: '柔底',
+                  selected: true,
+                  tonalSelection: true,
+                  onTap: _noop,
+                ),
+              ),
+              Expanded(
+                child: RecordCategoryChip(
+                  label: '实底',
+                  selected: true,
+                  onTap: _noop,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final scheme = Theme.of(
+      tester.element(find.byType(RecordCategoryChip).first),
+    ).colorScheme;
+    BoxDecoration decorationOf(String label) =>
+        tester
+                .widget<AnimatedContainer>(
+                  find.ancestor(
+                    of: find.text(label),
+                    matching: find.byType(AnimatedContainer),
+                  ),
+                )
+                .decoration!
+            as BoxDecoration;
+    expect(
+      decorationOf('柔底').color,
+      scheme.primary.withValues(alpha: Tokens.alphaMedium),
+    );
+    expect(tester.widget<Text>(find.text('柔底')).style?.color, scheme.primary);
+    expect(decorationOf('实底').color, scheme.primary);
+    expect(tester.widget<Text>(find.text('实底')).style?.color, scheme.onPrimary);
+  });
+
+  testWidgets('RecordGroupedCategoryGrid 组切换、空态占位与长名不溢出', (tester) async {
+    final handle = tester.ensureSemantics();
+    var selectedGroup = 1;
+    final tapped = <int>[];
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => SizedBox(
+              width: 393,
+              child: RecordGroupedCategoryGrid(
+                groups: _sampleTree(),
+                selectedGroupId: selectedGroup,
+                selectedCategoryId: 12,
+                emptyLabel: '暂无分类',
+                onSelectGroup: (g) => setState(() => selectedGroup = g.id),
+                onSelectCategory: (c) => tapped.add(c.id),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('早餐'), findsOneWidget);
+    expect(find.text('地铁'), findsNothing);
+    await tester.tap(find.text('交通'));
+    await tester.pumpAndSettle();
+    expect(find.text('地铁'), findsOneWidget);
+    expect(find.text('早餐'), findsNothing);
+    await tester.tap(find.text('地铁'));
+    expect(tapped, <int>[21]);
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: SizedBox(
+            width: 393,
+            child: RecordGroupedCategoryGrid(
+              groups: const <RecordCategoryGroup>[],
+              emptyLabel: '暂无分类',
+              onSelectGroup: (_) {},
+              onSelectCategory: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('暂无分类'), findsOneWidget);
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: SizedBox(
+            width: 393,
+            child: RecordGroupedCategoryGrid(
+              groups: const <RecordCategoryGroup>[
+                RecordCategoryGroup(id: 1, name: '空组', categories: []),
+              ],
+              emptyLabel: '暂无分类',
+              onSelectGroup: (_) {},
+              onSelectCategory: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('暂无分类'), findsOneWidget);
+    const longName = '这是一个非常非常非常长的分类名称用来验证截断不会溢出';
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 320,
+              child: RecordGroupedCategoryGrid(
+                groups: const <RecordCategoryGroup>[
+                  RecordCategoryGroup(
+                    id: 1,
+                    name: longName,
+                    categories: <RecordCategory>[
+                      RecordCategory(id: 11, groupId: 1, name: longName),
+                    ],
+                  ),
+                ],
+                selectedGroupId: 1,
+                onSelectGroup: (_) {},
+                onSelectCategory: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text(longName), findsWidgets);
+    handle.dispose();
+  });
+
+  testWidgets('RecordGroupedCategoryGrid 宽度与单格阈值在 4 列/3 列间退化', (tester) async {
+    final categories = List<RecordCategory>.generate(
+      5,
+      (i) => RecordCategory(id: 10 + i, groupId: 1, name: '分类$i'),
+    );
+    final groups = <RecordCategoryGroup>[
+      RecordCategoryGroup(id: 1, name: '组', categories: categories),
+    ];
+    Future<void> pumpAt(double width) => tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: RecordGroupedCategoryGrid(
+                groups: groups,
+                selectedGroupId: 1,
+                onSelectGroup: (_) {},
+                onSelectCategory: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    double yOf(int id) => tester
+        .getTopLeft(
+          find.byKey(ValueKey<String>('record.groupedCategoryChip.$id')),
+        )
+        .dy;
+    await pumpAt(360);
+    final y360 = yOf(10);
+    expect(yOf(11), y360);
+    expect(yOf(12), y360);
+    expect(yOf(13), y360);
+    expect(yOf(14), greaterThan(y360));
+    for (final width in <double>[340, 350]) {
+      await pumpAt(width);
+      final firstY = yOf(10);
+      expect(yOf(11), firstY, reason: 'width=$width 应退 3 列');
+      expect(yOf(12), firstY, reason: 'width=$width 应退 3 列');
+      expect(yOf(13), greaterThan(firstY), reason: 'width=$width 应退 3 列');
+    }
+  });
+
+  testWidgets('RecordAccountChipStrip 单选/转账双端、48dp 语义与长名横滑', (tester) async {
+    final handle = tester.ensureSemantics();
+    const accounts = <RecordAccount>[
+      RecordAccount(id: 1, name: '现金', kind: 0, balanceCents: 0),
+      RecordAccount(id: 2, name: '储蓄卡', kind: 1, balanceCents: 0),
+    ];
+    final single = <int>[];
+    final from = <int>[];
+    final to = <int>[];
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Column(
+            children: <Widget>[
+              RecordAccountChipStrip(
+                accounts: accounts,
+                selectedId: 1,
+                onSelect: (a) => single.add(a.id),
+              ),
+              RecordAccountChipStrip(
+                accounts: accounts,
+                selectedId: 1,
+                onSelect: (a) => from.add(a.id),
+              ),
+              RecordAccountChipStrip(
+                accounts: accounts,
+                selectedId: 2,
+                onSelect: (a) => to.add(a.id),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final strips = find.byType(RecordAccountChipStrip);
+    expect(strips, findsNWidgets(3));
+    final firstStrip = strips.at(0);
+    final cashChip = find.descendant(
+      of: firstStrip,
+      matching: find.byKey(const ValueKey<String>('record.accountChip.1')),
+    );
+    final cashSize = tester.getSize(cashChip);
+    expect(cashSize.width, greaterThanOrEqualTo(Tokens.touchTarget));
+    expect(cashSize.height, greaterThanOrEqualTo(Tokens.touchTarget));
+    final cashData = tester.getSemantics(cashChip).getSemanticsData();
+    expect(cashData.flagsCollection.isButton, isTrue);
+    expect(cashData.flagsCollection.isSelected, Tristate.isTrue);
+    expect(cashData.hasAction(SemanticsAction.tap), isTrue);
+    await tester.tap(
+      find.descendant(of: firstStrip, matching: find.text('储蓄卡')),
+    );
+    await tester.tap(
+      find.descendant(of: strips.at(1), matching: find.text('储蓄卡')),
+    );
+    await tester.tap(
+      find.descendant(of: strips.at(2), matching: find.text('现金')),
+    );
+    expect(single, <int>[2]);
+    expect(from, <int>[2]);
+    expect(to, <int>[1]);
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: SizedBox(
+            width: 180,
+            child: RecordAccountChipStrip(
+              accounts: const <RecordAccount>[
+                RecordAccount(
+                  id: 1,
+                  name: '这是一个非常非常非常长的账户名称',
+                  kind: 0,
+                  balanceCents: 0,
+                ),
+                RecordAccount(id: 2, name: '账户二', kind: 1, balanceCents: 0),
+                RecordAccount(id: 3, name: '账户三', kind: 2, balanceCents: 0),
+              ],
+              selectedId: 1,
+              onSelect: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    final scroll = find.byType(SingleChildScrollView);
+    expect(scroll, findsOneWidget);
+    expect(
+      tester.widget<SingleChildScrollView>(scroll).scrollDirection,
+      Axis.horizontal,
+    );
+    await tester.drag(scroll, const Offset(-200, 0));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    handle.dispose();
+  });
+
+  testWidgets('PickerSheet.show 支持自定义高度占比且 min>max 时收敛到 max', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    Future<void> open({
+      required double minHeightRatio,
+      required double maxHeightRatio,
+    }) async {
+      await tester.pumpWidget(
+        _app(
+          _FocusHost(
+            open: (context, focusNode) => PickerSheet.show<void>(
+              context: context,
+              title: '选择',
+              minHeightRatio: minHeightRatio,
+              maxHeightRatio: maxHeightRatio,
+              child: const SizedBox(height: 100, child: Text('内容')),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey<String>('record.focusHost.open')),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await open(minHeightRatio: 0.5, maxHeightRatio: 0.62);
+    var sheet = find.byType(PickerSheet<void>);
+    final mediaHeight = MediaQuery.sizeOf(tester.element(sheet)).height;
+    var size = tester.getSize(sheet);
+    expect(size.height, lessThanOrEqualTo(mediaHeight * 0.62 + 0.5));
+    expect(size.height, greaterThanOrEqualTo(mediaHeight * 0.5 - 0.5));
+    Navigator.of(tester.element(sheet)).pop();
+    await tester.pumpAndSettle();
+    await open(minHeightRatio: 0.8, maxHeightRatio: 0.62);
+    sheet = find.byType(PickerSheet<void>);
+    size = tester.getSize(sheet);
+    expect(size.height, lessThanOrEqualTo(mediaHeight * 0.62 + 0.5));
+    expect(size.height, greaterThanOrEqualTo(mediaHeight * 0.62 - 0.5));
+  });
+
+  testWidgets('RecordActionBar showSaveDraft 与 pillStyle 新可选参数', (
+    tester,
+  ) async {
+    var cancels = 0;
+    var drafts = 0;
+    var saves = 0;
+    Widget bar({
+      required RecordActionBarMode mode,
+      bool? showSaveDraft,
+      bool pillStyle = false,
+    }) => _app(
+      Scaffold(
+        body: SizedBox(
+          width: 393,
+          child: RecordActionBar(
+            mode: mode,
+            showSaveDraft: showSaveDraft,
+            pillStyle: pillStyle,
+            onCancel: () => cancels++,
+            onSaveDraft: () => drafts++,
+            onSave: () => saves++,
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(
+      bar(mode: RecordActionBarMode.auto, showSaveDraft: false),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('record.action.saveDraft')),
+      findsNothing,
+    );
+    expect(find.text(_zh.cancel), findsOneWidget);
+    expect(find.text(_zh.save), findsOneWidget);
+    await tester.pumpWidget(
+      bar(mode: RecordActionBarMode.quick, showSaveDraft: true),
+    );
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey<String>('record.action.saveDraft')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(
+      bar(
+        mode: RecordActionBarMode.auto,
+        showSaveDraft: false,
+        pillStyle: true,
+      ),
+    );
+    await tester.pump();
+    final cancelBtn = tester.widget<TextButton>(
+      find.byKey(const ValueKey<String>('record.action.cancel')),
+    );
+    final saveBtn = tester.widget<FilledButton>(
+      find.byKey(const ValueKey<String>('record.action.save')),
+    );
+    final scheme = Theme.of(tester.element(find.byType(RecordActionBar)))
+        .colorScheme;
+    expect(
+      cancelBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
+      scheme.surfaceContainerHighest,
+    );
+    expect(
+      cancelBtn.style?.shape?.resolve(<WidgetState>{}),
+      isA<StadiumBorder>(),
+    );
+    expect(
+      saveBtn.style?.shape?.resolve(<WidgetState>{}),
+      isA<StadiumBorder>(),
+    );
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey<String>('record.action.cancel')))
+          .width,
+      closeTo(
+        tester
+            .getSize(find.byKey(const ValueKey<String>('record.action.save')))
+            .width,
+        0.5,
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('record.action.cancel')),
+    );
+    await tester.tap(find.byKey(const ValueKey<String>('record.action.save')));
+    await tester.pump();
+    expect(cancels, 1);
+    expect(saves, 1);
+    expect(drafts, 0);
   });
 }

@@ -1,4 +1,4 @@
-// 共享账户展示：账户值（图标 + 名称）、账户表单行与转账双端行。
+// 共享账户展示：账户值（图标 + 名称）、账户表单行、转账双端行与账户横排 chips。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -366,6 +366,163 @@ class RecordTransferAccountRow extends StatelessWidget {
       onTap: onTap,
       excludeSemantics: true,
       child: child,
+    );
+  }
+}
+
+/// 账户横排 chips：支出/收入单选；转账双端可各放一条复用同一组件。
+class RecordAccountChipStrip extends StatelessWidget {
+  /// 创建账户 chip 横排。
+  const RecordAccountChipStrip({
+    super.key,
+    required this.accounts,
+    required this.selectedId,
+    required this.onSelect,
+    this.controller,
+    this.emptyLabel,
+    this.padding = const EdgeInsets.symmetric(horizontal: Tokens.s16),
+  });
+
+  /// 可选择的账户列表。
+  final List<RecordAccount> accounts;
+
+  /// 当前选中账户 id。
+  final int? selectedId;
+
+  /// 选择账户回调。
+  final ValueChanged<RecordAccount> onSelect;
+
+  /// 横向滚动控制器（可空）。
+  final ScrollController? controller;
+
+  /// 无账户时的占位文案（调用方传入，组件不写死中文）。
+  final String? emptyLabel;
+
+  /// 横向内边距。
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (accounts.isEmpty) {
+      return Padding(
+        padding: padding,
+        child: Text(
+          emptyLabel ?? '',
+          key: const ValueKey<String>('record.accountChipStrip.empty'),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: Tokens.fontLabel,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      controller: controller,
+      scrollDirection: Axis.horizontal,
+      padding: padding,
+      child: Row(
+        children: <Widget>[
+          for (var i = 0; i < accounts.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(width: Tokens.s8),
+            _AccountChip(
+              key: ValueKey<String>('record.accountChip.${accounts[i].id}'),
+              account: accounts[i],
+              selected: accounts[i].id == selectedId,
+              onTap: () => onSelect(accounts[i]),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 单个账户 chip：图标 + 名称 + 48dp 热区，选中主色柔底。
+class _AccountChip extends StatelessWidget {
+  const _AccountChip({
+    super.key,
+    required this.account,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final RecordAccount account;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = selected ? scheme.primary : scheme.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: account.name,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const StadiumBorder(),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: Tokens.touchTarget,
+              minHeight: Tokens.touchTarget,
+            ),
+            child: Align(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: AnimatedContainer(
+                duration: Tokens.chipDuration,
+                curve: Tokens.chipCurve,
+                constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s12,
+                  vertical: Tokens.s4,
+                ),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? scheme.primary.withValues(alpha: Tokens.alphaMedium)
+                      : scheme.surfaceContainerHighest,
+                  borderRadius: Tokens.brFull,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      accountKindIcon(account.kind),
+                      size: Tokens.iconSm,
+                      color: foreground,
+                    ),
+                    const SizedBox(width: Tokens.s4),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: Tokens.s32 * 7,
+                      ),
+                      child: Text(
+                        account.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: Tokens.fontLabel,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: foreground,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
