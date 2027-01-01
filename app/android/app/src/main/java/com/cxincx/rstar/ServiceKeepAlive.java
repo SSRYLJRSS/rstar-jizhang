@@ -371,11 +371,15 @@ final class ServiceKeepAlive {
                     R.id.quick_notify_ocr,
                     "setBackgroundResource",
                     R.drawable.bg_notification_quick_add_disabled);
-            views.setColorStateList(
-                    R.id.quick_notify_ocr,
-                    "setImageTintList",
-                    ColorStateList.valueOf(
-                            ContextCompat.getColor(svc, R.color.quick_add_plus_disabled)));
+            if (ServiceKeepAliveCompat.supportsRemoteViewsColorStateList(
+                    Build.VERSION.SDK_INT)) {
+                // API<31 的 RemoteViews 没有 setColorStateList；跳过着色，仅保留禁用底色与透明度。
+                views.setColorStateList(
+                        R.id.quick_notify_ocr,
+                        "setImageTintList",
+                        ColorStateList.valueOf(
+                                ContextCompat.getColor(svc, R.color.quick_add_plus_disabled)));
+            }
             views.setFloat(R.id.quick_notify_ocr, "setAlpha", 0.45f);
             views.setContentDescription(
                     R.id.quick_notify_ocr,
