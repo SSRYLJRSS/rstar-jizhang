@@ -13,6 +13,7 @@ import 'package:rstar_flutter/src/db.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/backup_page.dart';
+import 'package:rstar_flutter/src/platform/storage_space.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
@@ -278,6 +279,19 @@ void main() {
       null,
       'password123',
     ]);
+    expect(api.configs[kBackupLastErrorKey], '');
+  });
+
+  test('createRstarNow 空间不足：写包前失败，不生成包也不写成功状态', () async {
+    BackupService.debugStorageFreeBytes = (_) async => 0;
+
+    await expectLater(
+      BackupService.createRstarNow(),
+      throwsA(isA<InsufficientStorageException>()),
+    );
+
+    expect(api.createRstarCalls, isEmpty);
+    expect(api.configs[kBackupLastMsKey], '1000');
     expect(api.configs[kBackupLastErrorKey], '');
   });
 

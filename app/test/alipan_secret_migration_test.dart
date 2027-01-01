@@ -2,8 +2,10 @@
 // 槽优先、健康空槽+旧键一次性迁移（写槽→读回比对→才清旧键）、
 // 失效/不可用不迁移且不覆盖旧键、写槽失败回退旧键、读回不一致清槽报错、
 // 断开只清 alipan_token 槽。全部用内存配置 + 脚本化槽位存储，不联网。
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/cloud/secure_secret_store.dart';
@@ -36,12 +38,23 @@ class _ScriptedSecretStore implements SecureSecretStore {
   final Map<String, String> values;
   String? Function(String slot, String? current)? getHook;
   bool setResult = true;
+  bool clearResult = true;
   bool throwOnStatus = false;
+  bool throwOnGet = false;
+  bool throwOnSet = false;
+  bool throwOnClear = false;
+  Future<void> Function(String op, String slot, String? value)? beforeOp;
   final List<String> ops = <String>[];
+
+  Future<void> _before(String op, String slot, String? value) async {
+    final hook = beforeOp;
+    if (hook != null) await hook(op, slot, value);
+  }
 
   @override
   Future<SecureSecretStatus> status(String slot) async {
     ops.add('status:$slot');
+    await _before('status', slot, null);
     if (throwOnStatus) throw StateError('status failed');
     return statusValue;
   }
@@ -49,12 +62,18 @@ class _ScriptedSecretStore implements SecureSecretStore {
   @override
   Future<String?> get(String slot) async {
     ops.add('get:$slot');
-    return getHook?.call(slot, values[slot]) ?? values[slot];
+    await _before('get', slot, null);
+    if (throwOnGet) throw StateError('get failed');
+    final hook = getHook;
+    if (hook != null) return hook(slot, values[slot]);
+    return values[slot];
   }
 
   @override
   Future<bool> set(String slot, String value) async {
     ops.add('set:$slot');
+    await _before('set', slot, value);
+    if (throwOnSet) throw StateError('set failed');
     if (!setResult) return false;
     values[slot] = value;
     return true;
@@ -63,12 +82,16 @@ class _ScriptedSecretStore implements SecureSecretStore {
   @override
   Future<bool> clear(String slot) async {
     ops.add('clear:$slot');
+    await _before('clear', slot, null);
+    if (throwOnClear) throw StateError('clear failed');
+    if (!clearResult) return false;
     values.remove(slot);
     return true;
   }
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   const now = 1700000000000;
   late Map<String, String> configs;
   const legacyBundle = <String, dynamic>{
@@ -105,6 +128,26 @@ void main() {
     expect(SecureSecrets.store, same(store));
   }
 
+  void clearLegacyConfigs() {
+    for (final key in <String>[
+      kAlipanTokenBundle,
+      kAlipanAccessToken,
+      kAlipanRefreshToken,
+      kAlipanExpiresMs,
+      kAlipanNeedsReauth,
+    ]) {
+      configs[key] = '';
+    }
+  }
+
+  void restoreLegacyConfigs() {
+    configs[kAlipanTokenBundle] = jsonEncode(legacyBundle);
+    configs[kAlipanAccessToken] = 'legacy-a';
+    configs[kAlipanRefreshToken] = 'legacy-r';
+    configs[kAlipanExpiresMs] = '9000000000000';
+    configs[kAlipanNeedsReauth] = '0';
+  }
+
   test('健康空槽 + 旧 SQLite 键：一次性两阶段迁移到槽并清旧键', () async {
     AlipanClient.debugSecrets = <String, String>{};
     expect(await AlipanClient.connected(), isTrue);
@@ -134,16 +177,23 @@ void main() {
     expect(await AlipanClient.accessTokenForTest(), 'legacy-a');
   });
 
-  test('槽位有效时优先读槽，绝不被旧 SQLite 键覆盖或迁移', () async {
+  test('槽位有效时优先读槽，残留旧 SQLite 键幂等清理且绝不覆盖槽', () async {
     final slotToken = _encoded(access: 'slot-a', refresh: 'slot-r');
     AlipanClient.debugSecrets = <String, String>{_slot: slotToken};
 
     expect(await AlipanClient.connected(), isTrue);
     expect(await AlipanClient.accessTokenForTest(), 'slot-a');
     expect(AlipanClient.debugSecrets![_slot], slotToken);
-    expect(configs[kAlipanTokenBundle], jsonEncode(legacyBundle));
-    expect(configs[kAlipanAccessToken], 'legacy-a');
-    expect(configs[kAlipanRefreshToken], 'legacy-r');
+    for (final key in <String>[
+      kAlipanTokenBundle,
+      kAlipanAccessToken,
+      kAlipanRefreshToken,
+      kAlipanExpiresMs,
+      kAlipanNeedsReauth,
+    ]) {
+      expect(configs[key], isEmpty, reason: key);
+    }
+    expect(configs[kAlipanClientId], 'cid');
   });
 
   test('槽位有效但包损坏：按空 token，不回退旧键', () async {
@@ -171,8 +221,10 @@ void main() {
     expect(store.values[_slot], isNull);
     expect(store.ops, <String>[
       'status:$_slot',
+      'status:$_slot',
       'set:$_slot',
       'get:$_slot',
+      'status:$_slot',
       'clear:$_slot',
     ]);
     expect(configs[kAlipanTokenBundle], jsonEncode(legacyBundle));
@@ -226,7 +278,7 @@ void main() {
     expect(bundle['refresh'], 'new-r');
   });
 
-  test('写槽读回不一致：清槽、保留旧键并抛出校验失败', () async {
+  test('写槽读回不一致：先回退写入新 token 到旧单键包再清槽并抛出校验失败', () async {
     final store = _ScriptedSecretStore(
       getHook: (slot, current) =>
           current == null ? null : _encoded(access: 'corrupt', refresh: 'bad'),
@@ -249,10 +301,17 @@ void main() {
     );
     expect(store.values[_slot], isNull);
     expect(store.ops, contains('clear:$_slot'));
-    // 既有旧键保持原样，不被半套新 token 覆盖。
-    expect(configs[kAlipanTokenBundle], jsonEncode(legacyBundle));
-    expect(configs[kAlipanAccessToken], 'legacy-a');
-    expect(configs[kAlipanRefreshToken], 'legacy-r');
+    // 新 token 已回退落旧单键包，不能只剩被清掉的槽这一份。
+    final bundle = jsonDecode(configs[kAlipanTokenBundle]!) as Map;
+    expect(bundle['access'], 'new-a');
+    expect(bundle['refresh'], 'new-r');
+    expect(bundle['needs_reauth'], isFalse);
+
+    // 故障恢复后可继续读到新 token（不会被迫重新登录）。
+    store.getHook = null;
+    expect(await AlipanClient.connected(), isTrue);
+    store.statusValue = const SecureSecretStatus(has: true);
+    expect(await AlipanClient.accessTokenForTest(), 'new-a');
   });
 
   test('写槽成功：读回校验后清旧键，新 token 只驻留槽位', () async {
@@ -323,5 +382,360 @@ void main() {
     }
     expect(configs[kAlipanAuto], '1');
     expect(configs[kAlipanClientId], 'cid');
+  });
+
+  test('槽瞬时不可用且旧键为空：抛可重试错误、不写 needs_reauth、保留槽密文', () async {
+    clearLegacyConfigs();
+    final slotRaw = _encoded(access: 'slot-a', refresh: 'slot-r');
+    final store = _ScriptedSecretStore(
+      statusValue: const SecureSecretStatus(
+        has: false,
+        error: kSecureSecretUnavailable,
+      ),
+      values: <String, String>{_slot: slotRaw},
+    );
+    useStore(store);
+
+    await expectLater(
+      AlipanClient.accessTokenForTest(),
+      throwsA(
+        isA<AlipanException>()
+            .having((e) => e.code, 'code', kAlipanKeystoreUnavailable)
+            .having((e) => e.message, 'message', contains('暂时不可用')),
+      ),
+    );
+    expect(store.values[_slot], slotRaw);
+    expect(store.ops, <String>['status:$_slot']);
+    for (final key in <String>[
+      kAlipanTokenBundle,
+      kAlipanAccessToken,
+      kAlipanRefreshToken,
+      kAlipanExpiresMs,
+      kAlipanNeedsReauth,
+    ]) {
+      expect(configs[key], isEmpty, reason: key);
+    }
+
+    await expectLater(
+      AlipanClient.connected(),
+      throwsA(
+        isA<AlipanException>().having(
+          (e) => e.code,
+          'code',
+          kAlipanKeystoreUnavailable,
+        ),
+      ),
+    );
+    await expectLater(
+      AlipanClient.needsReauth(),
+      throwsA(
+        isA<AlipanException>().having(
+          (e) => e.code,
+          'code',
+          kAlipanKeystoreUnavailable,
+        ),
+      ),
+    );
+    expect(store.ops.every((op) => op == 'status:$_slot'), isTrue);
+    expect(store.values[_slot], slotRaw);
+  });
+
+  test('槽有值但 get 瞬时失败（null/抛错）：抛可重试错误且不清槽不置 reauth', () async {
+    final slotRaw = _encoded(access: 'slot-a', refresh: 'slot-r');
+    for (final mode in <String>['null', 'throw']) {
+      clearLegacyConfigs();
+      final store = _ScriptedSecretStore(
+        statusValue: const SecureSecretStatus(has: true),
+        values: <String, String>{_slot: slotRaw},
+      );
+      if (mode == 'null') {
+        store.getHook = (slot, current) => null;
+      } else {
+        store.throwOnGet = true;
+      }
+      useStore(store);
+
+      await expectLater(
+        AlipanClient.accessTokenForTest(),
+        throwsA(
+          isA<AlipanException>().having(
+            (e) => e.code,
+            'code',
+            kAlipanKeystoreUnavailable,
+          ),
+        ),
+        reason: mode,
+      );
+      expect(store.values[_slot], slotRaw, reason: mode);
+      expect(
+        store.ops.where(
+          (op) => op.startsWith('set:') || op.startsWith('clear:'),
+        ),
+        isEmpty,
+        reason: mode,
+      );
+      expect(configs[kAlipanNeedsReauth], isEmpty, reason: mode);
+      expect(configs[kAlipanTokenBundle], isEmpty, reason: mode);
+    }
+  });
+
+  test('槽有值且读取包损坏：按空 token，不回退/清理旧键', () async {
+    final store = _ScriptedSecretStore(
+      statusValue: const SecureSecretStatus(has: true),
+      values: <String, String>{_slot: 'not-json'},
+    );
+    useStore(store);
+    expect(await AlipanClient.connected(), isFalse);
+    expect(store.ops, <String>['status:$_slot', 'get:$_slot']);
+    expect(configs[kAlipanTokenBundle], jsonEncode(legacyBundle));
+    expect(configs[kAlipanAccessToken], 'legacy-a');
+  });
+
+  test('迁移后旧键为空 + 写槽读回不一致：新 token 先回退旧键包不丢唯一副本', () async {
+    clearLegacyConfigs();
+    final oldSlot = _encoded(access: 'old-a', refresh: 'old-r');
+    final store = _ScriptedSecretStore(
+      statusValue: const SecureSecretStatus(has: true),
+      values: <String, String>{_slot: oldSlot},
+      getHook: (slot, current) =>
+          current == null ? null : _encoded(access: 'corrupt', refresh: 'bad'),
+    );
+    useStore(store);
+
+    await expectLater(
+      AlipanClient.storeTokenForTest(<String, dynamic>{
+        'access_token': 'new-a',
+        'refresh_token': 'new-r',
+        'expires_in': 7200,
+      }),
+      throwsA(
+        isA<AlipanException>().having(
+          (e) => e.message,
+          'message',
+          '登录凭据写入校验失败，请重试',
+        ),
+      ),
+    );
+    final bundle = jsonDecode(configs[kAlipanTokenBundle]!) as Map;
+    expect(bundle['access'], 'new-a');
+    expect(bundle['refresh'], 'new-r');
+    expect(bundle['needs_reauth'], isFalse);
+    expect(store.values[_slot], isNull);
+    expect(store.ops, contains('clear:$_slot'));
+
+    store.getHook = null;
+    store.statusValue = const SecureSecretStatus(has: false);
+    expect(await AlipanClient.connected(), isTrue);
+    store.statusValue = const SecureSecretStatus(has: true);
+    expect(await AlipanClient.accessTokenForTest(), 'new-a');
+  });
+
+  test('写槽失败且旧键回退写中断：保留旧槽密文并原样抛出失败', () async {
+    clearLegacyConfigs();
+    final oldSlot = _encoded(access: 'old-a', refresh: 'old-r');
+    final store = _ScriptedSecretStore(
+      statusValue: const SecureSecretStatus(has: true),
+      values: <String, String>{_slot: oldSlot},
+    )..setResult = false;
+    useStore(store);
+    AlipanClient.debugWriteOverride = (key, value) async {
+      if (key == kAlipanTokenBundle) throw StateError('disk full');
+      configs[key] = value;
+    };
+
+    await expectLater(
+      AlipanClient.storeTokenForTest(<String, dynamic>{
+        'access_token': 'new-a',
+        'refresh_token': 'new-r',
+        'expires_in': 7200,
+      }),
+      throwsA(isA<StateError>()),
+    );
+    expect(store.values[_slot], oldSlot);
+    expect(store.ops, isNot(contains('clear:$_slot')));
+    expect(configs[kAlipanTokenBundle], isEmpty);
+  });
+
+  test('写槽失败：先写旧单键包成功，再清旧槽', () async {
+    clearLegacyConfigs();
+    final oldSlot = _encoded(access: 'old-a', refresh: 'old-r');
+    final events = <String>[];
+    final store = _ScriptedSecretStore(
+      statusValue: const SecureSecretStatus(has: true),
+      values: <String, String>{_slot: oldSlot},
+    )..setResult = false;
+    store.beforeOp = (op, slot, value) async {
+      if (op == 'clear') events.add('clear');
+    };
+    useStore(store);
+    AlipanClient.debugWriteOverride = (key, value) async {
+      if (key == kAlipanTokenBundle) events.add('legacy');
+      configs[key] = value;
+    };
+
+    await AlipanClient.storeTokenForTest(<String, dynamic>{
+      'access_token': 'new-a',
+      'refresh_token': 'new-r',
+      'expires_in': 7200,
+    });
+    expect(events, <String>['legacy', 'clear']);
+    final bundle = jsonDecode(configs[kAlipanTokenBundle]!) as Map;
+    expect(bundle['access'], 'new-a');
+    expect(bundle['refresh'], 'new-r');
+    expect(store.values[_slot], isNull);
+  });
+
+  test('写槽失败且槽瞬时不可用：旧键回退成功也不清旧槽密文', () async {
+    clearLegacyConfigs();
+    final oldSlot = _encoded(access: 'old-a', refresh: 'old-r');
+    final store = _ScriptedSecretStore(
+      statusValue: const SecureSecretStatus(has: true),
+      values: <String, String>{_slot: oldSlot},
+    )..setResult = false;
+    store.beforeOp = (op, slot, value) async {
+      if (op == 'set') {
+        store.statusValue = const SecureSecretStatus(
+          has: false,
+          error: kSecureSecretUnavailable,
+        );
+      }
+    };
+    useStore(store);
+
+    await AlipanClient.storeTokenForTest(<String, dynamic>{
+      'access_token': 'new-a',
+      'refresh_token': 'new-r',
+      'expires_in': 7200,
+    });
+    expect(store.values[_slot], oldSlot);
+    expect(store.ops, isNot(contains('clear:$_slot')));
+    final bundle = jsonDecode(configs[kAlipanTokenBundle]!) as Map;
+    expect(bundle['access'], 'new-a');
+  });
+
+  test('迁移与写入串行：迁移在途时新 token 写入不会被旧 token 覆盖', () async {
+    final store = _ScriptedSecretStore();
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    var setCount = 0;
+    store.beforeOp = (op, slot, value) async {
+      if (op == 'set' && slot == _slot && setCount++ == 0) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    useStore(store);
+
+    final migration = AlipanClient.accessTokenForTest();
+    await entered.future;
+    final write = AlipanClient.storeTokenForTest(<String, dynamic>{
+      'access_token': 'new-a',
+      'refresh_token': 'new-r',
+      'expires_in': 7200,
+    });
+    await Future<void>.delayed(Duration.zero);
+    release.complete();
+    expect(await migration, 'legacy-a');
+    await write;
+    final stored = jsonDecode(store.values[_slot]!) as Map;
+    expect(stored['access'], 'new-a');
+    expect(stored['refresh'], 'new-r');
+    for (final key in <String>[
+      kAlipanTokenBundle,
+      kAlipanAccessToken,
+      kAlipanRefreshToken,
+      kAlipanExpiresMs,
+      kAlipanNeedsReauth,
+    ]) {
+      expect(configs[key], isEmpty, reason: key);
+    }
+    store.statusValue = const SecureSecretStatus(has: true);
+    expect(await AlipanClient.accessTokenForTest(), 'new-a');
+  });
+
+  test('迁移写槽前复查：槽已有新 token 时不被旧键覆盖', () async {
+    final otherToken = _encoded(access: 'other-a', refresh: 'other-r');
+    final store = _ScriptedSecretStore();
+    var statusCalls = 0;
+    store.beforeOp = (op, slot, value) async {
+      if (op == 'status' && slot == _slot && ++statusCalls == 2) {
+        store.statusValue = const SecureSecretStatus(has: true);
+        store.values[_slot] = otherToken;
+      }
+    };
+    useStore(store);
+
+    expect(await AlipanClient.accessTokenForTest(), 'other-a');
+    expect(store.values[_slot], otherToken);
+    expect(store.ops, isNot(contains('set:$_slot')));
+    expect(configs[kAlipanTokenBundle], jsonEncode(legacyBundle));
+  });
+
+  test('仅 debugConfigs 未注入槽位：默认内存槽，不触碰平台通道', () async {
+    final calls = <String>[];
+    const channel = MethodChannel('com.cxincx.rstar_flutter/platform');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          throw StateError('should not touch native');
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    expect(await AlipanClient.connected(), isTrue);
+    expect(await AlipanClient.accessTokenForTest(), 'legacy-a');
+    expect(calls.where((m) => m.startsWith('secret')), isEmpty);
+    for (final key in <String>[
+      kAlipanTokenBundle,
+      kAlipanAccessToken,
+      kAlipanRefreshToken,
+      kAlipanExpiresMs,
+      kAlipanNeedsReauth,
+    ]) {
+      expect(configs[key], isEmpty, reason: key);
+    }
+    await AlipanClient.storeTokenForTest(<String, dynamic>{
+      'access_token': 'new-a',
+      'refresh_token': 'new-r',
+      'expires_in': 7200,
+    });
+    expect(await AlipanClient.accessTokenForTest(), 'new-a');
+    expect(calls.where((m) => m.startsWith('secret')), isEmpty);
+  });
+
+  test('断开清槽失败：抛出可重试错误且保留槽与旧键，不假装已退出', () async {
+    final slotToken = _encoded(access: 'slot-a', refresh: 'slot-r');
+    for (final throwClear in <bool>[false, true]) {
+      restoreLegacyConfigs();
+      final store = _ScriptedSecretStore(
+        statusValue: const SecureSecretStatus(has: true),
+        values: <String, String>{_slot: slotToken},
+      );
+      if (throwClear) {
+        store.throwOnClear = true;
+      } else {
+        store.clearResult = false;
+      }
+      useStore(store);
+
+      await expectLater(
+        AlipanClient.disconnect(),
+        throwsA(
+          isA<AlipanException>()
+              .having((e) => e.code, 'code', kAlipanKeystoreUnavailable)
+              .having((e) => e.message, 'message', contains('退出登录失败')),
+        ),
+        reason: 'throw=$throwClear',
+      );
+      expect(store.values[_slot], slotToken);
+      expect(store.ops, <String>['clear:$_slot']);
+      expect(configs[kAlipanTokenBundle], jsonEncode(legacyBundle));
+      expect(configs[kAlipanAccessToken], 'legacy-a');
+      // 下一次操作仍正常（串行尾链不被前一次异常打断）。
+      store.statusValue = const SecureSecretStatus(has: true);
+      expect(await AlipanClient.connected(), isTrue);
+    }
   });
 }

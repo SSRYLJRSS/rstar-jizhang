@@ -165,6 +165,9 @@ void main() {
   });
 
   setUp(() {
+    // 重置 Alipan token 串行尾链，避免跨 testWidgets fake-async 区域挂起。
+    AlipanClient.resetAuthDebugForTest();
+    installGenerousStorageFreeBytes();
     useNetworkGateForTest();
     previousOpener = replaceOpenerForTest((_) async => _appInfo);
     previousDirProvider = replaceDirectoryProviderForTest(
@@ -174,6 +177,7 @@ void main() {
   });
 
   tearDown(() {
+    AlipanClient.resetAuthDebugForTest();
     replaceOpenerForTest(previousOpener);
     replaceDirectoryProviderForTest(previousDirProvider);
     resetInflightForTest();
@@ -211,6 +215,57 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
   }
+
+  Future<void> expectCloudRestoreInsufficient(
+    WidgetTester tester,
+    int? freeBytes,
+  ) async {
+    _tallSurface(tester);
+    installStorageFreeBytes(freeBytes);
+    final api = _FakeCloudApi();
+    var downloads = 0;
+    await pumpCloudPage(
+      tester,
+      api,
+      files: <AlipanFile>[
+        AlipanFile(
+          fileId: 'rstar-1',
+          name: 'rstar-20260101-000000.rstar',
+          size: 4096,
+          createdAt: '',
+        ),
+      ],
+      download: (fileId, destPath, {expectedSize}) async {
+        downloads++;
+      },
+    );
+
+    await tester.tap(find.byKey(const Key('backup-record-restore-latest')));
+    final zh = const RstarStringsZh();
+    await _drive(
+      tester,
+      () => find
+          .textContaining(zh.storageSpaceInsufficient)
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(downloads, 0, reason: 'free=$freeBytes');
+    expect(api.inspectCalls, 0, reason: 'free=$freeBytes');
+    expect(
+      find.textContaining(zh.storageSpaceInsufficient),
+      findsOneWidget,
+      reason: 'free=$freeBytes',
+    );
+  }
+
+  testWidgets('云端 .rstar 恢复空间不足（低空闲）：不下载并提示本地化空间不足文案', (tester) async {
+    await expectCloudRestoreInsufficient(tester, 10);
+  });
+
+  testWidgets('云端 .rstar 恢复空间查询失败（null）：不下载并提示本地化空间不足文案', (tester) async {
+    await expectCloudRestoreInsufficient(tester, null);
+  });
 
   testWidgets('云端 .rstar 只弹一次规则感知确认，不出现通用预确认', (tester) async {
     _tallSurface(tester);

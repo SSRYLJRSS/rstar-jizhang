@@ -6,8 +6,41 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/cloud/secure_secret_store.dart';
 
 import 'support/network_gate_test_support.dart';
+
+class _FailingSetSecretStore implements SecureSecretStore {
+  _FailingSetSecretStore(this.values);
+
+  final Map<String, String> values;
+  final List<String> ops = <String>[];
+
+  @override
+  Future<SecureSecretStatus> status(String slot) async {
+    ops.add('status:$slot');
+    return SecureSecretStatus(has: values.containsKey(slot));
+  }
+
+  @override
+  Future<String?> get(String slot) async {
+    ops.add('get:$slot');
+    return values[slot];
+  }
+
+  @override
+  Future<bool> set(String slot, String value) async {
+    ops.add('set:$slot');
+    return false;
+  }
+
+  @override
+  Future<bool> clear(String slot) async {
+    ops.add('clear:$slot');
+    values.remove(slot);
+    return true;
+  }
+}
 
 class _FakeTransport implements AlipanTransport {
   _FakeTransport(this.onPost);
@@ -51,9 +84,17 @@ void main() {
     'expires_in': 7200,
   };
 
+  Map<String, dynamic> storedTokens() {
+    final raw = AlipanClient.debugSecrets![SecureSecretSlots.alipanToken];
+    expect(raw, isNotNull);
+    return jsonDecode(raw!) as Map<String, dynamic>;
+  }
+
   setUp(() {
     useNetworkGateForTest();
     AlipanClient.resetAuthDebugForTest();
+    SecureSecrets.resetForTest();
+    AlipanClient.debugSecrets = <String, String>{};
     configs = <String, String>{
       kAlipanClientId: 'cid',
       kAlipanClientSecret: 'sec',
@@ -65,7 +106,10 @@ void main() {
     AlipanClient.debugNowMs = () => now;
   });
 
-  tearDown(() => AlipanClient.resetAuthDebugForTest());
+  tearDown(() {
+    AlipanClient.resetAuthDebugForTest();
+    SecureSecrets.resetForTest();
+  });
 
   test('并发刷新只发一次 refresh_token 请求', () async {
     final transport = _FakeTransport((path, body) async {
@@ -80,10 +124,12 @@ void main() {
 
     expect(transport.tokenCalls, 1);
     expect(tokens.toSet(), <String>{'a2'});
-    final bundle = jsonDecode(configs[kAlipanTokenBundle]!) as Map;
+    final bundle = storedTokens();
     expect(bundle['access'], 'a2');
     expect(bundle['refresh'], 'r2');
     expect(bundle['needs_reauth'], isFalse);
+    expect(configs[kAlipanAccessToken], isEmpty);
+    expect(configs[kAlipanRefreshToken], isEmpty);
   });
 
   test('clearAuthSession 两项独立 best-effort：第一项写失败仍清 verifier 并抛出', () async {
@@ -134,7 +180,7 @@ void main() {
     expect(result['ok'], isTrue);
     expect(transport.apiCalls, 2);
     expect(transport.tokenCalls, 1);
-    final bundle = jsonDecode(configs[kAlipanTokenBundle]!) as Map;
+    final bundle = storedTokens();
     expect(bundle['access'], 'new');
     expect(bundle['refresh'], 'r2');
   });
@@ -183,19 +229,24 @@ void main() {
 
     expect(await AlipanClient.connected(), isFalse);
     expect(await AlipanClient.needsReauth(), isTrue);
-    final bundle = jsonDecode(configs[kAlipanTokenBundle]!) as Map;
+    final bundle = storedTokens();
     expect(bundle['access'], '');
     expect(bundle['refresh'], 'r1');
     expect(bundle['needs_reauth'], isTrue);
   });
 
-  test('轮换落库写失败：旧 token 包保持不变，不落半套', () async {
+  test('轮换落库写失败：槽写失败且旧键回退也失败时保留旧槽 token，不落半套', () async {
     final oldBundle = jsonEncode(<String, dynamic>{
       'access': 'old',
       'refresh': 'r1',
       'expires_ms': now,
       'needs_reauth': false,
     });
+    final store = _FailingSetSecretStore(<String, String>{
+      SecureSecretSlots.alipanToken: oldBundle,
+    });
+    SecureSecrets.replaceForTest(store);
+    AlipanClient.debugSecrets = null;
     configs[kAlipanTokenBundle] = oldBundle;
     final transport = _FakeTransport(
       (path, body) async => tokenResponse(access: 'new', refresh: 'r2'),
@@ -210,10 +261,15 @@ void main() {
       AlipanClient.accessTokenForTest(),
       throwsA(isA<StateError>()),
     );
+    expect(store.values[SecureSecretSlots.alipanToken], oldBundle);
+    expect(
+      store.ops,
+      isNot(contains('clear:${SecureSecretSlots.alipanToken}')),
+    );
     expect(configs[kAlipanTokenBundle], oldBundle);
   });
 
-  test('进程重启后仍保持连接（token 在配置里）', () async {
+  test('进程重启后仍保持连接（token 在凭据槽/配置里）', () async {
     await AlipanClient.storeTokenForTest(
       tokenResponse(access: 'a', refresh: 'r'),
     );

@@ -4,7 +4,7 @@
 // 渲染换算，不影响存储；聚合/日分组在 Rust 侧完成（Dart 只渲染）。
 library;
 
-import 'cloud/alipan.dart' show AlipanException;
+import 'cloud/alipan.dart' show AlipanException, kAlipanKeystoreUnavailable;
 import 'l10n.dart';
 import 'network_gate.dart' show NetworkDisabledException;
 import 'platform/storage_space.dart'
@@ -114,6 +114,7 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
   // 授权失效 → 重新登录；限流/网络失败 → 网络异常；未知状态留给调用点语境回退。
   if (e is AlipanException) {
     final code = (e.code ?? '').toLowerCase();
+    if (code == kAlipanKeystoreUnavailable) return s.errStorage;
     if (e.statusCode == 401 ||
         code.contains('needs_reauth') ||
         code.contains('invalid_grant') ||

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/backup_page.dart';
@@ -81,6 +82,18 @@ void main() {
       }
       expect(zh.storageSpaceInsufficient, isNot(zh.errStorage));
       expect(en.storageSpaceInsufficient, isNot(en.errStorage));
+    });
+
+    test('userError 将凭据槽瞬时不可用映射为通用存储错误文案（不误报需重新登录）', () {
+      final e = AlipanException(
+        '凭据存储暂时不可用，请稍后重试',
+        code: kAlipanKeystoreUnavailable,
+      );
+      for (final s in <RstarStrings>[zh, en]) {
+        expect(userError(e, s), s.errStorage);
+        expect(userError(e, s), isNot(contains('重新登录')));
+        expect(userError(e, s, fallback: s.msgSaveFailed), s.errStorage);
+      }
     });
   });
 

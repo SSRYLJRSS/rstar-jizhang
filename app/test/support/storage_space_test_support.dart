@@ -7,12 +7,16 @@ const MethodChannel testPlatformChannel = MethodChannel(
   'com.cxincx.rstar_flutter/platform',
 );
 
-void installGenerousStorageFreeBytes({int bytes = 1 << 40}) {
+void installStorageFreeBytes(int? bytes) {
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(testPlatformChannel, (call) async {
         if (call.method == 'storageFreeBytes') return bytes;
         throw MissingPluginException();
       });
+}
+
+void installGenerousStorageFreeBytes({int bytes = 1 << 40}) {
+  installStorageFreeBytes(bytes);
 }
 
 void removeStorageFreeBytesMock() {

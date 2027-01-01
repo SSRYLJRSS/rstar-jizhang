@@ -967,12 +967,16 @@ class _BackupPageState extends State<BackupPage> {
     final dest = await CloudRestoreTemp.allocate(
       record.isRstar ? 'rstar' : 'db',
     );
-    await ensureStorageSpace(path: temp.path, requiredBytes: record.sizeBytes);
     final download =
         widget.downloadCloud ??
         (String fileId, String destPath, {int? expectedSize}) =>
             AlipanClient.download(fileId, destPath, expectedSize: expectedSize);
     try {
+      // 预检必须在 try 内：不足/查询失败由统一 catch 提示空间不足并走 finally。
+      await ensureStorageSpace(
+        path: temp.path,
+        requiredBytes: record.sizeBytes,
+      );
       await download(
         record.fileId,
         dest,

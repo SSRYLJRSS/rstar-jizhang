@@ -439,6 +439,23 @@ void main() {
     expect(leftoverUploadDirs(), isEmpty);
   });
 
+  test('uploadLatest 空间不足：写包/建临时目录/上传前失败', () async {
+    BackupService.debugStorageFreeBytes = (_) async => 0;
+
+    await expectLater(
+      BackupService.uploadLatest(),
+      throwsA(isA<InsufficientStorageException>()),
+    );
+
+    expect(api.rstarCalls, isEmpty);
+    expect(transport.created, isEmpty);
+    expect(transport.fileCreates, isEmpty);
+    expect(leftoverUploadDirs(), isEmpty);
+    expect(configs.containsKey(kAlipanLastUploadMsKey), isFalse);
+    expect(configs.containsKey(kAlipanLastUploadNameKey), isFalse);
+    expect(configs[kAlipanLastAttemptMsKey], isNotNull);
+  });
+
   testWidgets('云盘页不再渲染已下线的包含加密包开关与旧提示', (tester) async {
     // 卡片在列表下段，默认视口未构建；放大视口让整页布局出来。
     tester.view.physicalSize = const Size(1200, 4000);

@@ -9,6 +9,9 @@
   `saved/cancelled/failed` 三态结果；旧 `.db` 缺 meta 一次性回填上传；
   `cloud_include_bundle` 键保留兼容但不再有 UI 入口、不参与上传。排除清单、
   容器格式与 Rust 公共边界不变。
+- 修订注记（2027-01-01，B1b2 复核修复）：旧 token 键清理仍通过 `setConfig`
+  写空串并读回校验（仓库无删除 API），SQLite 空闲页/WAL 可能暂留历史明文，
+  由本 ADR `configs` 排除键保证不进入备份包；不新增物理删除接口。
 
 ## 背景
 

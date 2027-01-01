@@ -10,6 +10,7 @@ import 'support/storage_space_test_support.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
+import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/db.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
@@ -234,6 +235,7 @@ void main() {
   });
 
   setUp(() {
+    AlipanClient.resetAuthDebugForTest();
     previousOpener = replaceOpenerForTest((_) async => _appInfo);
     previousDirProvider = replaceDirectoryProviderForTest(
       () async => root.path,
@@ -242,6 +244,7 @@ void main() {
   });
 
   tearDown(() {
+    AlipanClient.resetAuthDebugForTest();
     replaceOpenerForTest(previousOpener);
     replaceDirectoryProviderForTest(previousDirProvider);
     resetInflightForTest();

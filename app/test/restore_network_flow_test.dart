@@ -346,6 +346,7 @@ void main() {
   });
 
   setUp(() {
+    AlipanClient.resetAuthDebugForTest();
     NetworkGate.instance.resetForTest();
     RecoveryCoordinator.instance.resetForTest();
     PhotoSyncService.instance.resetForTest();
@@ -357,6 +358,7 @@ void main() {
   });
 
   tearDown(() {
+    AlipanClient.resetAuthDebugForTest();
     replaceOpenerForTest(previousOpener);
     replaceDirectoryProviderForTest(previousDirProvider);
     resetInflightForTest();

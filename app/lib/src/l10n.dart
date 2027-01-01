@@ -2165,9 +2165,6 @@ abstract class RstarStrings {
   /// 包含加密备份包开关。
   String get cloudIncludeBundle;
 
-  /// 包含加密备份包说明。
-  String get cloudIncludeBundleHint;
-
   /// 云端保留分池说明。
   String get cloudKeepSplitHint;
 
@@ -8442,8 +8439,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get cloudIncludeBundle => '包含加密备份包';
   @override
-  String get cloudIncludeBundleHint => '只上传你设置过密码后生成的加密包；未设置密码时跳过。';
-  @override
   String get cloudKeepSplitHint => '数据库快照与加密备份包分别保留';
   @override
   String get cloudIncludeBundleSkip => '未设置备份密码，没有加密包可上传。';
@@ -14276,10 +14271,6 @@ class RstarStringsEn extends RstarStrings {
       'set, plaintext otherwise.';
   @override
   String get cloudIncludeBundle => 'Include encrypted backup package';
-  @override
-  String get cloudIncludeBundleHint =>
-      'Only uploads encrypted packages created after you set a password; '
-      'skipped when no password is set.';
   @override
   String get cloudKeepSplitHint =>
       'Snapshots and encrypted packages are kept separately';

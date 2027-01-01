@@ -7,6 +7,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/backup_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
@@ -64,8 +65,14 @@ Future<void> _tapRestoreFromFile(WidgetTester tester) async {
 }
 
 void main() {
-  setUp(installGenerousStorageFreeBytes);
-  tearDown(removeStorageFreeBytesMock);
+  setUp(() {
+    installGenerousStorageFreeBytes();
+    AlipanClient.resetAuthDebugForTest();
+  });
+  tearDown(() {
+    removeStorageFreeBytesMock();
+    AlipanClient.resetAuthDebugForTest();
+  });
 
   test('扩展名分流：.rstar / .db 大小写不敏感，其余不可识别', () {
     expect(pickedBackupKind('/tmp/picked-1-0.rstar'), PickedBackupKind.rstar);

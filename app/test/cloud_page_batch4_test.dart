@@ -220,6 +220,7 @@ CloudRestoreCandidate _candidate() => const CloudRestoreCandidate(
 
 void main() {
   setUp(() {
+    AlipanClient.resetAuthDebugForTest();
     installGenerousStorageFreeBytes();
     useNetworkGateForTest();
     // 恢复流程 Q1-C 会经 gate 的 config reader 读 network_enabled：给合成开值。
