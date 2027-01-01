@@ -11,6 +11,10 @@ pub mod account_init;
 pub mod backup;
 /// B1：便携 `.rstar` 容器（WinZip AES-256 ZIP）。
 pub mod backup_package;
+/// B2：`.rstar` v5 分域容器（严格 JSON manifest、`settings/prefs.json`、prefs 读写）。
+pub mod backup_v5;
+/// B2：`configs` 三分类唯一状态机与设置偏好（ADR-0112 §2）。
+pub mod config_domain;
 /// 标准 18 列 CSV 导入导出与导入批次撤销。
 pub mod csvio;
 /// 导出前只读预检（ADR-0095 §7）。

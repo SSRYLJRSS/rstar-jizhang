@@ -91,84 +91,23 @@ fn stamp(now_ms: i64) -> String {
     )
 }
 
-/// 设备授权/会话键：不进可导出快照，恢复时也不采纳外来值。
-///
-/// 这些键代表「这台设备的一次授权」；跨设备复制既无意义也泄露凭据。
-/// 当前登录态以单键 token 包为准，必须与旧分键、drive/folder 一起保留或
-/// 剔除，否则本机恢复后会掉登录。`alipan_auto`/`alipan_keep` 等偏好不在
-/// 其中，随库迁移。
-pub(crate) const CLOUD_CREDENTIAL_KEYS: &[&str] = &[
-    "alipan_token_bundle",
-    "alipan_access_token",
-    "alipan_refresh_token",
-    "alipan_expires_ms",
-    "alipan_needs_reauth",
-    "alipan_drive_id",
-    "alipan_folder_id",
-    "alipan_client_id",
-    "alipan_client_secret",
-    "alipan_auth_state",
-    "alipan_code_verifier",
-];
+#[cfg(test)]
+pub(crate) use crate::config_domain::CLOUD_CREDENTIAL_KEYS;
+/// 排除域精确/前缀清单的唯一事实源在 [`crate::config_domain`]；这里保留旧名
+/// 供既有 v1-v4 快照/恢复路径与回归测试复用。
+pub use crate::config_domain::{EXCLUDED_CONFIG_EXACT_KEYS, EXCLUDED_CONFIG_PREFIXES};
 
-/// 永不入包的本机配置精确键：凭据、联网/隐私同意与明确命名的运行态键。
+/// 配置键是否属于永不入包的本机值（旧 v1-v4 写包剔除、恢复保留本机值共用）。
 ///
-/// 与 [`EXCLUDED_CONFIG_PREFIXES`] 共同构成写包剔除、恢复保留本机值的单一事实源。
-/// 未知键不在此列：只原样留在账本库，不进入将来的设置域白名单。
-pub const EXCLUDED_CONFIG_EXACT_KEYS: &[&str] = &[
-    "alipan_token_bundle",
-    "alipan_access_token",
-    "alipan_refresh_token",
-    "alipan_expires_ms",
-    "alipan_needs_reauth",
-    "alipan_drive_id",
-    "alipan_folder_id",
-    "alipan_client_id",
-    "alipan_client_secret",
-    "alipan_auth_state",
-    "alipan_code_verifier",
-    "network_enabled",
-    "fx_enabled",
-    "fx_consent_version",
-    "fx_source_order",
-    "fx_self_host_url",
-    "holiday_online_enabled",
-];
-
-/// 永不入包的本机配置前缀：云同步游标、备份运行态、照片同步、汇率缓存、
-/// 节假日缓存与草稿临时态。匹配任一前缀即整体剔除。
-pub const EXCLUDED_CONFIG_PREFIXES: &[&str] = &[
-    "alipan_last_",
-    "backup_last_",
-    "backup_db_",
-    "backup_device_",
-    "backup_install_",
-    "photo_sync_",
-    "cloud_last_",
-    "fx_last_",
-    "holiday_",
-    "auto_draft_",
-    "ocr_draft_",
-];
-
-/// 配置键是否属于永不入包的本机值（写包剔除、恢复保留本机值共用）。
-///
-/// 只做精确/前缀命中；`alipan_auto`、`alipan_keep`、`alipan_upload_mode`、
-/// `cloud_include_bundle`、`backup_wifi_only`、`fx_recent_currency_ids` 等偏好键
-/// 与账本上下文键不在此列，继续随库迁移。
+/// 分类口径统一委托 [`crate::config_domain::lookup_config_domain`]；只做 Excluded
+/// 精确/前缀命中，Settings/Ledger/未知键均不在此列。
 pub fn is_excluded_config_key(key: &str) -> bool {
-    CLOUD_CREDENTIAL_KEYS.contains(&key)
-        || EXCLUDED_CONFIG_EXACT_KEYS.contains(&key)
-        || EXCLUDED_CONFIG_PREFIXES
-            .iter()
-            .any(|prefix| key.starts_with(prefix))
+    crate::config_domain::lookup_config_domain(key)
+        == Some(crate::config_domain::ConfigDomain::Excluded)
 }
 
 fn delete_excluded_config_keys(conn: &Connection) -> Result<(), StorageError> {
-    for key in CLOUD_CREDENTIAL_KEYS
-        .iter()
-        .chain(EXCLUDED_CONFIG_EXACT_KEYS)
-    {
+    for key in EXCLUDED_CONFIG_EXACT_KEYS {
         conn.execute("DELETE FROM configs WHERE key = ?1", [key])?;
     }
     for prefix in EXCLUDED_CONFIG_PREFIXES {
@@ -2421,7 +2360,7 @@ mod tests {
     }
 
     #[test]
-    fn config_exclusion_constants_match_contract_and_scan_constants() {
+    fn config_exclusion_constants_match_contract() {
         let expected_exact = [
             "alipan_token_bundle",
             "alipan_access_token",
@@ -2440,6 +2379,7 @@ mod tests {
             "fx_source_order",
             "fx_self_host_url",
             "holiday_online_enabled",
+            "cloud_plain_upload_ack",
         ];
         let expected_prefixes = [
             "alipan_last_",
@@ -2453,6 +2393,11 @@ mod tests {
             "holiday_",
             "auto_draft_",
             "ocr_draft_",
+            "auto_event:",
+            "auto_confirmed:",
+            "auto_claim:",
+            "auto_xchan:",
+            "auto_rp:v1:",
         ];
         assert_eq!(EXCLUDED_CONFIG_EXACT_KEYS, &expected_exact[..]);
         assert_eq!(EXCLUDED_CONFIG_PREFIXES, &expected_prefixes[..]);
@@ -2478,84 +2423,6 @@ mod tests {
         ] {
             assert!(!is_excluded_config_key(key), "偏好键被误排除：{key}");
         }
-
-        fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    if path.file_name().and_then(|n| n.to_str()) != Some("target") {
-                        collect_rs(&path, out);
-                    }
-                } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-                    out.push(path);
-                }
-            }
-        }
-        let crates_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("crates");
-        let mut files = Vec::new();
-        collect_rs(&crates_dir, &mut files);
-        let mut scanned = std::collections::BTreeSet::new();
-        for file in files {
-            let Ok(text) = std::fs::read_to_string(&file) else {
-                continue;
-            };
-            for line in text.lines() {
-                let line = line.trim();
-                if !line.contains("const ") || !line.contains("CONFIG") {
-                    continue;
-                }
-                let Some(start) = line.find(": &str = \"") else {
-                    continue;
-                };
-                let rest = &line[start + ": &str = \"".len()..];
-                if let Some(end) = rest.find('"') {
-                    scanned.insert(rest[..end].to_string());
-                }
-            }
-        }
-        assert!(!scanned.is_empty(), "未扫描到配置常量，扫描路径失效");
-        let retained_constants = [
-            "amount_color_swap",
-            "app_language",
-            "auto_book_id",
-            "auto_bookkeeping",
-            "auto_default_account",
-            "auto_disabled_apps",
-            "auto_mode",
-            "auto_notify",
-            "create_common_category_count",
-            "create_common_remarks",
-            "create_default_account",
-            "current_book_id",
-            "detail_list_style",
-            "dynamic_theme",
-            "font_scale",
-            "font_scale_mode",
-            "hide_amount",
-            "hide_system_bills",
-            "home_data_slots",
-            "home_show_quick_entry",
-            "migrated_default_account_per_book",
-            "month_start_day",
-            "theme_mode",
-            "theme_seed_color",
-        ];
-        let mut unregistered = Vec::new();
-        for key in &scanned {
-            if is_excluded_config_key(key) || retained_constants.contains(&key.as_str()) {
-                continue;
-            }
-            unregistered.push(key.clone());
-        }
-        assert!(
-            unregistered.is_empty(),
-            "源码配置常量未登记到排除/保留清单：{unregistered:?}"
-        );
     }
 
     /// 恢复前未连接：不写回任何云凭据，恢复后仍保持未连接。

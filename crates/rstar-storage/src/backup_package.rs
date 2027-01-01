@@ -312,7 +312,7 @@ pub struct PackageSizeEstimate {
 }
 
 /// 临时目录守卫：成功/失败都清理（不清理用户源文件）。
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -320,7 +320,7 @@ impl Drop for Scratch {
     }
 }
 
-fn scratch_dir(near: &Path) -> Result<Scratch, StorageError> {
+pub(crate) fn scratch_dir(near: &Path) -> Result<Scratch, StorageError> {
     let parent = near.parent().unwrap_or_else(|| Path::new("."));
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -339,7 +339,7 @@ fn scratch_dir(near: &Path) -> Result<Scratch, StorageError> {
 /// 随后同目录 rename 原子替换自己刚创建的占位。rename 失败时删除占位，不留空
 /// 文件，临时目录由 [`Scratch`] 统一清理。进程若恰在占位后、rename 前被杀，
 /// 最坏留下一个 0 字节同名文件，后续备份按撞名规则改用 `-1` 后缀而不会覆盖。
-fn publish_new_file(tmp: &Path, out: &Path) -> Result<(), StorageError> {
+pub(crate) fn publish_new_file(tmp: &Path, out: &Path) -> Result<(), StorageError> {
     match fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -544,9 +544,9 @@ pub fn write_package(
 }
 
 /// 校验写入的受管规则输入并返回排序后的条目、路径与大小。
-struct ValidatedRuleInputs<'a> {
-    override_file: Option<(&'static str, &'a Path, u64)>,
-    subscriptions: Vec<(String, &'a Path, u64)>,
+pub(crate) struct ValidatedRuleInputs<'a> {
+    pub(crate) override_file: Option<(&'static str, &'a Path, u64)>,
+    pub(crate) subscriptions: Vec<(String, &'a Path, u64)>,
 }
 
 fn validate_managed_file(path: &Path, limit: u64) -> Result<u64, StorageError> {
@@ -564,7 +564,9 @@ fn validate_managed_file(path: &Path, limit: u64) -> Result<u64, StorageError> {
     Ok(meta.len())
 }
 
-fn validate_rule_inputs(rules: &RuleInput) -> Result<ValidatedRuleInputs<'_>, StorageError> {
+pub(crate) fn validate_rule_inputs(
+    rules: &RuleInput,
+) -> Result<ValidatedRuleInputs<'_>, StorageError> {
     let mut total = 0u64;
     let override_file = match rules.override_path.as_deref() {
         Some(path) => {
@@ -853,7 +855,7 @@ pub(crate) fn extract_photos_verified(
 /// 只允许 `/` 分隔的非空普通段；拒绝绝对路径、`..`、反斜杠、冒号与控制字符，
 /// 且每段必须是单一 `Component::Normal`，防止 Windows 上 `C:evil.txt` 之类的
 /// 盘符前缀在 `PathBuf::push` 时替换掉前面的目录（ADR-0050 D3）。
-fn safe_photo_key(key: &str) -> Result<PathBuf, StorageError> {
+pub(crate) fn safe_photo_key(key: &str) -> Result<PathBuf, StorageError> {
     if key.is_empty()
         || key.len() > 256
         || key.contains('\\')
@@ -1003,7 +1005,7 @@ pub(crate) fn extract_rules_verified(
 
 // ---------- 内部辅助 ----------
 
-fn validate_password(password: &str) -> Result<(), StorageError> {
+pub(crate) fn validate_password(password: &str) -> Result<(), StorageError> {
     if password.trim().is_empty() || password.chars().count() < MIN_PASSWORD_CHARS {
         return Err(StorageError::Invalid(format!(
             "备份口令至少 {MIN_PASSWORD_CHARS} 个字符"
@@ -1012,7 +1014,7 @@ fn validate_password(password: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn validate_db_size(size: u64) -> Result<(), StorageError> {
+pub(crate) fn validate_db_size(size: u64) -> Result<(), StorageError> {
     if size == 0 {
         return Err(StorageError::Invalid("源库为空".into()));
     }
@@ -1024,7 +1026,7 @@ fn validate_db_size(size: u64) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn validate_photos(photos: &[PhotoInput]) -> Result<Vec<u64>, StorageError> {
+pub(crate) fn validate_photos(photos: &[PhotoInput]) -> Result<Vec<u64>, StorageError> {
     if photos.len() > MAX_PHOTOS {
         return Err(StorageError::Invalid(format!(
             "{ERR_TOO_MANY_PHOTOS}: 照片数量超限"
@@ -1053,7 +1055,7 @@ fn validate_photos(photos: &[PhotoInput]) -> Result<Vec<u64>, StorageError> {
     Ok(sizes)
 }
 
-fn ensure_sqlite_file(path: &Path) -> Result<(), StorageError> {
+pub(crate) fn ensure_sqlite_file(path: &Path) -> Result<(), StorageError> {
     let mut f = File::open(path)?;
     let mut header = [0u8; 16];
     f.read_exact(&mut header)
@@ -1064,7 +1066,7 @@ fn ensure_sqlite_file(path: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn path_str(p: &Path) -> Result<&str, StorageError> {
+pub(crate) fn path_str(p: &Path) -> Result<&str, StorageError> {
     p.to_str()
         .ok_or_else(|| StorageError::Invalid("路径包含非 UTF-8 字符".into()))
 }
@@ -1089,13 +1091,13 @@ fn hash_file(path: &Path, limit: u64) -> Result<(u64, String), StorageError> {
     Ok((total, hex(&hasher.finalize())))
 }
 
-fn hash_bytes(bytes: &[u8]) -> (u64, String) {
+pub(crate) fn hash_bytes(bytes: &[u8]) -> (u64, String) {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     (bytes.len() as u64, hex(&hasher.finalize()))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -1105,7 +1107,7 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
-fn read_rule_entry<R: Read + std::io::Seek>(
+pub(crate) fn read_rule_entry<R: Read + std::io::Seek>(
     zip: &mut ZipArchive<R>,
     idx: usize,
     password: &[u8],
@@ -1134,7 +1136,7 @@ fn read_rule_entry<R: Read + std::io::Seek>(
     Ok(out)
 }
 
-fn ensure_safe_dir(path: &Path) -> Result<(), StorageError> {
+pub(crate) fn ensure_safe_dir(path: &Path) -> Result<(), StorageError> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() || !meta.is_dir() {
@@ -1153,7 +1155,11 @@ fn ensure_safe_dir(path: &Path) -> Result<(), StorageError> {
     }
 }
 
-fn write_new_file_synced(path: &Path, bytes: &[u8], what: &str) -> Result<(), StorageError> {
+pub(crate) fn write_new_file_synced(
+    path: &Path,
+    bytes: &[u8],
+    what: &str,
+) -> Result<(), StorageError> {
     if fs::symlink_metadata(path).is_ok() {
         return Err(rules_err(
             "rules_backup_entry_invalid",
@@ -1167,7 +1173,7 @@ fn write_new_file_synced(path: &Path, bytes: &[u8], what: &str) -> Result<(), St
     Ok(())
 }
 
-fn sync_dir(path: &Path) {
+pub(crate) fn sync_dir(path: &Path) {
     if let Ok(f) = File::open(path) {
         let _ = f.sync_all();
     }
@@ -1596,7 +1602,7 @@ fn parse_manifest(text: &str) -> Result<PackageManifest, StorageError> {
     })
 }
 
-fn valid_photo_entry(name: &str) -> bool {
+pub(crate) fn valid_photo_entry(name: &str) -> bool {
     let Some(rest) = name.strip_prefix("photos/") else {
         return false;
     };
@@ -1606,7 +1612,7 @@ fn valid_photo_entry(name: &str) -> bool {
     num.len() == 8 && num.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn validate_hash(sha: &str) -> Result<(), StorageError> {
+pub(crate) fn validate_hash(sha: &str) -> Result<(), StorageError> {
     if sha.len() != 64
         || !sha
             .bytes()
@@ -1617,7 +1623,7 @@ fn validate_hash(sha: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn entry_options<'a>(password: Option<&'a str>) -> FileOptions<'a, ()> {
+pub(crate) fn entry_options<'a>(password: Option<&'a str>) -> FileOptions<'a, ()> {
     let opts = FileOptions::default().compression_method(CompressionMethod::Deflated);
     match password {
         Some(password) => opts.with_aes_encryption(AesMode::Aes256, password),
@@ -1625,7 +1631,7 @@ fn entry_options<'a>(password: Option<&'a str>) -> FileOptions<'a, ()> {
     }
 }
 
-fn write_bytes_entry<W: Write + std::io::Seek>(
+pub(crate) fn write_bytes_entry<W: Write + std::io::Seek>(
     writer: &mut ZipWriter<W>,
     name: &str,
     bytes: &[u8],
@@ -1638,7 +1644,7 @@ fn write_bytes_entry<W: Write + std::io::Seek>(
     Ok(bytes.len() as u64)
 }
 
-fn write_file_entry<W: Write + std::io::Seek>(
+pub(crate) fn write_file_entry<W: Write + std::io::Seek>(
     writer: &mut ZipWriter<W>,
     name: &str,
     path: &Path,
@@ -1675,7 +1681,7 @@ fn write_file_entry<W: Write + std::io::Seek>(
     Ok((total, hex(&hasher.finalize())))
 }
 
-fn find_entry<R: Read + std::io::Seek>(
+pub(crate) fn find_entry<R: Read + std::io::Seek>(
     zip: &ZipArchive<R>,
     name: &str,
 ) -> Result<usize, StorageError> {
@@ -1702,7 +1708,7 @@ fn find_manifest_entry<R: Read + std::io::Seek>(
     found.ok_or_else(|| StorageError::Invalid("缺少 manifest 条目".into()))
 }
 
-fn entry_sizes<R: Read + std::io::Seek>(
+pub(crate) fn entry_sizes<R: Read + std::io::Seek>(
     zip: &mut ZipArchive<R>,
     idx: usize,
 ) -> Result<(u64, u64), StorageError> {
@@ -1712,7 +1718,7 @@ fn entry_sizes<R: Read + std::io::Seek>(
     Ok((entry.size(), entry.compressed_size()))
 }
 
-fn check_compression_ratio(
+pub(crate) fn check_compression_ratio(
     uncompressed: u64,
     compressed: u64,
     name: &str,
@@ -1755,12 +1761,12 @@ fn domain_limit_code(name: &str) -> &'static str {
 
 /// 条目加密模式；非 AES 的加密（ZipCrypto）拒绝。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EntryMode {
+pub(crate) enum EntryMode {
     Plain,
     Aes256,
 }
 
-fn entry_mode<R: Read + std::io::Seek>(
+pub(crate) fn entry_mode<R: Read + std::io::Seek>(
     zip: &mut ZipArchive<R>,
     idx: usize,
 ) -> Result<EntryMode, StorageError> {
@@ -1783,7 +1789,7 @@ fn entry_mode<R: Read + std::io::Seek>(
     }
 }
 
-fn read_entry_to_string<R: Read + std::io::Seek>(
+pub(crate) fn read_entry_to_string<R: Read + std::io::Seek>(
     zip: &mut ZipArchive<R>,
     idx: usize,
     password: &[u8],
@@ -1813,7 +1819,7 @@ fn read_entry_to_string<R: Read + std::io::Seek>(
     String::from_utf8(out).map_err(|_| StorageError::Invalid("manifest 不是 UTF-8".into()))
 }
 
-fn hash_zip_entry<R: Read + std::io::Seek>(
+pub(crate) fn hash_zip_entry<R: Read + std::io::Seek>(
     zip: &mut ZipArchive<R>,
     idx: usize,
     password: &[u8],
