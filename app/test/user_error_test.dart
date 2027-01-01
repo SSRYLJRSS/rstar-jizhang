@@ -339,4 +339,103 @@ void main() {
       );
     }
   });
+
+  test('v5 稳定错误码双语映射：前缀匹配不被底层 Display 污染', () {
+    final samples = <(String, String Function(RstarStrings))>[
+      ('backup_too_many_photos', (s) => s.backupErrorTooManyPhotos),
+      ('backup_package_too_many_entries', (s) => s.backupErrorTooManyEntries),
+      ('backup_photo_too_large', (s) => s.backupErrorPhotoTooLarge),
+      ('backup_db_too_large', (s) => s.backupErrorDbTooLarge),
+      ('backup_manifest_too_large', (s) => s.backupErrorManifestTooLarge),
+      ('backup_compression_ratio', (s) => s.backupErrorCompressionRatio),
+      ('backup_package_overflow', (s) => s.backupErrorPackageOverflow),
+      ('rules_backup_too_large', (s) => s.backupRulesErrorTooLarge),
+      ('rules_backup_too_many', (s) => s.backupRulesErrorTooMany),
+      ('rules_backup_entry_invalid', (s) => s.backupRulesErrorEntryInvalid),
+      ('rules_backup_corrupt', (s) => s.backupRulesErrorCorrupt),
+      ('rules_target_changed', (s) => s.backupRulesErrorTargetChanged),
+      ('invalid_zip', (s) => s.backupErrorInvalidZip),
+      ('unsupported_encryption', (s) => s.backupErrorUnsupportedEncryption),
+      ('wrong_password', (s) => s.backupErrorWrongPassword),
+      ('invalid_package_layout', (s) => s.backupErrorInvalidPackageLayout),
+      ('duplicate_entry', (s) => s.backupErrorDuplicateEntry),
+      ('unsafe_path', (s) => s.backupErrorUnsafePath),
+      (
+        'package_version_unsupported',
+        (s) => s.backupErrorPackageVersionUnsupported,
+      ),
+      ('invalid_manifest', (s) => s.backupErrorInvalidManifest),
+      ('checksum_mismatch', (s) => s.backupErrorChecksumMismatch),
+      ('encryption_mode_mismatch', (s) => s.backupErrorEncryptionModeMismatch),
+      ('backup_settings_too_large', (s) => s.backupErrorSettingsTooLarge),
+      ('backup_photo_missing', (s) => s.backupErrorPhotoMissing),
+      ('ledger_summary_overflow', (s) => s.backupErrorLedgerSummaryOverflow),
+      ('invalid_settings', (s) => s.backupErrorInvalidSettings),
+      (
+        'settings_invalid_category',
+        (s) => s.backupErrorSettingsInvalidCategory,
+      ),
+      ('invalid_domain_selection', (s) => s.backupErrorInvalidDomainSelection),
+      ('invalid_photos_mode', (s) => s.backupErrorInvalidPhotosMode),
+      ('invalid_photo_manifest', (s) => s.backupErrorInvalidPhotoManifest),
+      ('restore_ticket_invalid', (s) => s.backupErrorRestoreTicketInvalid),
+      ('restore_ticket_expired', (s) => s.backupErrorRestoreTicketExpired),
+      (
+        'restore_journal_unsupported',
+        (s) => s.backupErrorRestoreJournalUnsupported,
+      ),
+      ('rules_reload_failed', (s) => s.backupErrorRulesReloadFailed),
+      (
+        'settings_restore_no_target',
+        (s) => s.backupErrorSettingsRestoreNoTarget,
+      ),
+      ('preview_changed', (s) => s.backupRulesErrorTargetChanged),
+      ('restore_failed', (s) => s.backupRestoreFailed),
+      ('rollback_incomplete', (s) => rescueErrorText('rollback_incomplete', s)),
+    ];
+    for (final s in <RstarStrings>[zh, en]) {
+      for (final (code, expected) in samples) {
+        final error = BridgeError(message: '$code: detail');
+        expect(rstarV5ErrorCode(error), code, reason: code);
+        expect(
+          userError(error, s),
+          expected(s),
+          reason: '${s.runtimeType}: $code',
+        );
+        expect(
+          userError(error, s),
+          isNot(contains('Instance of')),
+          reason: code,
+        );
+      }
+      final migration = const BridgeError(
+        message: 'MIGRATION_ERR:confirmation_required: 恢复包含待迁移旧库',
+      );
+      expect(userError(migration, s), s.migrationErrConfirmationRequired);
+      final photoMissing = const BridgeError(
+        message: 'photo_missing: missing_photo_keys=book_1/a%2Cb%3Bc%25d.jpg,book_2/普通.webp; 缺少 2 张',
+      );
+      expect(
+        userError(photoMissing, s),
+        s.rstarPhotoMissingSummary(2, 'book_1/a,b;c%d.jpg, book_2/普通.webp'),
+      );
+      expect(
+        userError(AlipanException('x', code: 'backup_password_unavailable'), s),
+        s.backupPasswordUnavailable,
+      );
+      expect(
+        userError(
+          AlipanException('x', code: 'cloud_plain_upload_ack_required'),
+          s,
+        ),
+        s.cloudPlainUploadAckRequired,
+      );
+    }
+    // 旧底层 `非法数据: ` 包装前缀不得被当作机器码前缀命中。
+    for (final s in <RstarStrings>[zh, en]) {
+      const wrapped = BridgeError(message: '非法数据: invalid_domain_selection: x');
+      expect(rstarV5ErrorCode(wrapped), isNull);
+      expect(rstarV5ErrorText(wrapped, s), isNull);
+    }
+  });
 }

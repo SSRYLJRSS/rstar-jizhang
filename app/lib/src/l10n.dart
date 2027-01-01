@@ -5908,6 +5908,145 @@ abstract class RstarStrings {
     7 => recordPanelQuickResultParam,
     _ => recordPanelResultUnknown,
   };
+
+  // ---- `.rstar` v5 选域恢复、错误码与云上传确认（ADR-0112） ----
+  /// 备份包照片数超限。
+  String get backupErrorTooManyPhotos;
+
+  /// 备份包条目数超限。
+  String get backupErrorTooManyEntries;
+
+  /// 单张照片超过大小上限。
+  String get backupErrorPhotoTooLarge;
+
+  /// 账本快照超过大小上限。
+  String get backupErrorDbTooLarge;
+
+  /// 清单超过大小上限。
+  String get backupErrorManifestTooLarge;
+
+  /// 压缩比异常。
+  String get backupErrorCompressionRatio;
+
+  /// 备份包展开预算溢出。
+  String get backupErrorPackageOverflow;
+
+  /// ZIP 结构非法。
+  String get backupErrorInvalidZip;
+
+  /// 加密方式不支持。
+  String get backupErrorUnsupportedEncryption;
+
+  /// 备份口令错误。
+  String get backupErrorWrongPassword;
+
+  /// 包内条目路径布局非法。
+  String get backupErrorInvalidPackageLayout;
+
+  /// 包内存在重复条目。
+  String get backupErrorDuplicateEntry;
+
+  /// 包内路径不安全。
+  String get backupErrorUnsafePath;
+
+  /// 包格式版本不受支持。
+  String get backupErrorPackageVersionUnsupported;
+
+  /// 备份清单不合法。
+  String get backupErrorInvalidManifest;
+
+  /// 包内文件或共享照片校验失败。
+  String get backupErrorChecksumMismatch;
+
+  /// 包内加密方式不一致。
+  String get backupErrorEncryptionModeMismatch;
+
+  /// 设置段超过大小上限。
+  String get backupErrorSettingsTooLarge;
+
+  /// 建包时缺少引用照片。
+  String get backupErrorPhotoMissing;
+
+  /// 账本金额汇总溢出。
+  String get backupErrorLedgerSummaryOverflow;
+
+  /// 设置内容非法。
+  String get backupErrorInvalidSettings;
+
+  /// 设置段混入账本或本机排除键。
+  String get backupErrorSettingsInvalidCategory;
+
+  /// 恢复域选择非法。
+  String get backupErrorInvalidDomainSelection;
+
+  /// 照片模式不支持该操作。
+  String get backupErrorInvalidPhotosMode;
+
+  /// 共享照片清单不合法。
+  String get backupErrorInvalidPhotoManifest;
+
+  /// 恢复票据不存在或已失效。
+  String get backupErrorRestoreTicketInvalid;
+
+  /// 恢复票据已过期。
+  String get backupErrorRestoreTicketExpired;
+
+  /// 恢复日志版本不受支持。
+  String get backupErrorRestoreJournalUnsupported;
+
+  /// 规则或订阅重载失败。
+  String get backupErrorRulesReloadFailed;
+
+  /// 设置恢复缺少可用目标库。
+  String get backupErrorSettingsRestoreNoTarget;
+
+  /// 无已存口令时明文云上传风险确认标题。
+  String get cloudPlainUploadRiskTitle;
+
+  /// 无已存口令时明文云上传风险确认正文。
+  String get cloudPlainUploadRiskBody;
+
+  /// 无已存口令时明文云上传风险确认按钮。
+  String get cloudPlainUploadRiskConfirm;
+
+  /// 无口令且未确认时自动上传跳过提示。
+  String get cloudPlainUploadNeedsPassword;
+
+  /// 未确认明文风险而拒绝上传时的提示。
+  String get cloudPlainUploadAckRequired;
+
+  /// v5 选域弹窗标题。
+  String get rstarSelectDomainsTitle;
+
+  /// v5 选域说明（upsert / 不迁库）。
+  String get rstarV5SelectionHint;
+
+  /// 恢复域：账本。
+  String get rstarDomainLedger;
+
+  /// 恢复域：设置。
+  String get rstarDomainSettings;
+
+  /// 恢复域：规则与订阅。
+  String get rstarDomainRules;
+
+  /// 恢复域：照片。
+  String get rstarDomainPhotos;
+
+  /// 恢复缺图弹窗标题。
+  String get rstarPhotoMissingTitle;
+
+  /// 恢复缺图弹窗正文（数量 + 键清单）。
+  String rstarPhotoMissingBody(int count, String keys);
+
+  /// 恢复缺图：确认允许缺失继续。
+  String get rstarPhotoMissingAllow;
+
+  /// 恢复缺图：改选同时恢复照片后重试。
+  String get rstarPhotoMissingSelectPhotos;
+
+  /// 恢复缺图错误摘要（数量 + 键清单）。
+  String rstarPhotoMissingSummary(int count, String keys);
 }
 
 enum _LedgerConversionSource {
@@ -11692,6 +11831,105 @@ class RstarStringsZh extends RstarStrings {
   String get recordPanelQuickResultStorage => '保存失败，请重试';
   @override
   String get recordPanelQuickResultParam => '记账参数无效';
+
+  @override
+  String get backupErrorTooManyPhotos => '备份中的照片数量超过上限';
+  @override
+  String get backupErrorTooManyEntries => '备份包条目数量超过上限';
+  @override
+  String get backupErrorPhotoTooLarge => '单张照片超过备份大小上限';
+  @override
+  String get backupErrorDbTooLarge => '账本快照超过备份大小上限';
+  @override
+  String get backupErrorManifestTooLarge => '备份清单超过大小上限';
+  @override
+  String get backupErrorCompressionRatio => '备份包压缩比异常，已拒绝';
+  @override
+  String get backupErrorPackageOverflow => '备份包展开大小超过限制';
+  @override
+  String get backupErrorInvalidZip => '备份文件不是有效的 ZIP 包';
+  @override
+  String get backupErrorUnsupportedEncryption => '备份包使用了不支持的加密方式';
+  @override
+  String get backupErrorWrongPassword => '备份口令错误，无法打开该备份';
+  @override
+  String get backupErrorInvalidPackageLayout => '备份包内部路径布局不合法';
+  @override
+  String get backupErrorDuplicateEntry => '备份包内存在重复条目';
+  @override
+  String get backupErrorUnsafePath => '备份包内包含不安全路径';
+  @override
+  String get backupErrorPackageVersionUnsupported => '备份包版本不受支持，请更新应用';
+  @override
+  String get backupErrorInvalidManifest => '备份清单不完整或不合法，已停止恢复';
+  @override
+  String get backupErrorChecksumMismatch => '备份文件或照片校验失败，内容可能已损坏';
+  @override
+  String get backupErrorEncryptionModeMismatch => '备份包内加密方式不一致';
+  @override
+  String get backupErrorSettingsTooLarge => '备份中的设置内容超过大小上限';
+  @override
+  String get backupErrorPhotoMissing => '备份缺少被引用的照片';
+  @override
+  String get backupErrorLedgerSummaryOverflow => '账本金额汇总超出可表示范围';
+  @override
+  String get backupErrorInvalidSettings => '备份中的设置内容不合法';
+  @override
+  String get backupErrorSettingsInvalidCategory => '备份的设置段包含账本或本机专用键，已拒绝';
+  @override
+  String get backupErrorInvalidDomainSelection => '恢复域选择不合法，未做任何改动';
+  @override
+  String get backupErrorInvalidPhotosMode => '该备份的照片模式不支持此操作';
+  @override
+  String get backupErrorInvalidPhotoManifest => '共享照片清单缺失或不合法';
+  @override
+  String get backupErrorRestoreTicketInvalid => '恢复票据不存在或已失效，请重新预检';
+  @override
+  String get backupErrorRestoreTicketExpired => '恢复票据已过期，请重新预检';
+  @override
+  String get backupErrorRestoreJournalUnsupported => '恢复日志版本不受支持，请启动恢复或更新应用';
+  @override
+  String get backupErrorRulesReloadFailed => '规则或订阅重载失败，请重试或重启应用';
+  @override
+  String get backupErrorSettingsRestoreNoTarget =>
+      '目标数据库不存在，无法写回设置；已保留票据，请先修复目标库或启动恢复';
+  @override
+  String get cloudPlainUploadRiskTitle => '上传未加密备份？';
+  @override
+  String get cloudPlainUploadRiskBody =>
+      '未设置备份口令，本次将以未加密（明文）方式上传备份包；任何拿到云端文件的人都能读取其中的账本、设置与规则内容。该确认只需一次。';
+  @override
+  String get cloudPlainUploadRiskConfirm => '仍然上传';
+  @override
+  String get cloudPlainUploadNeedsPassword =>
+      '未设置备份口令：自动上传已跳过，请先设置备份口令或手动确认明文上传';
+  @override
+  String get cloudPlainUploadAckRequired => '未确认明文上传风险，已取消上传';
+  @override
+  String get rstarSelectDomainsTitle => '选择要恢复的内容';
+  @override
+  String get rstarV5SelectionHint =>
+      '设置只覆盖备份中存在的键，本机其余设置保留；只选设置/规则时不会改动账本、照片代或迁移确认。选照片时必须同时选账本。';
+  @override
+  String get rstarDomainLedger => '账本（账本数据与数据库）';
+  @override
+  String get rstarDomainSettings => '设置';
+  @override
+  String get rstarDomainRules => '规则与订阅';
+  @override
+  String get rstarDomainPhotos => '照片';
+  @override
+  String get rstarPhotoMissingTitle => '缺少引用照片';
+  @override
+  String rstarPhotoMissingBody(int count, String keys) =>
+      '有 $count 张引用照片缺失：$keys。可改选同时恢复照片后重试，或确认允许缺失并继续（不会删除云端墓碑）。';
+  @override
+  String get rstarPhotoMissingAllow => '允许缺失并继续';
+  @override
+  String get rstarPhotoMissingSelectPhotos => '同时恢复照片后重试';
+  @override
+  String rstarPhotoMissingSummary(int count, String keys) =>
+      '缺少 $count 张引用照片：$keys';
 }
 
 /// 英文文案。
@@ -17906,4 +18144,132 @@ class RstarStringsEn extends RstarStrings {
   String get recordPanelQuickResultStorage => 'Save failed; try again';
   @override
   String get recordPanelQuickResultParam => 'Invalid entry parameters';
+
+  @override
+  String get backupErrorTooManyPhotos => 'Too many photos in this backup';
+  @override
+  String get backupErrorTooManyEntries =>
+      'Too many entries in this backup package';
+  @override
+  String get backupErrorPhotoTooLarge =>
+      'A photo exceeds the backup size limit';
+  @override
+  String get backupErrorDbTooLarge =>
+      'The book snapshot exceeds the backup size limit';
+  @override
+  String get backupErrorManifestTooLarge =>
+      'The backup manifest exceeds the size limit';
+  @override
+  String get backupErrorCompressionRatio =>
+      'Suspicious compression ratio in backup package; rejected';
+  @override
+  String get backupErrorPackageOverflow =>
+      'Expanded backup package exceeds the size limit';
+  @override
+  String get backupErrorInvalidZip =>
+      'The backup file is not a valid ZIP package';
+  @override
+  String get backupErrorUnsupportedEncryption =>
+      'This backup uses an unsupported encryption method';
+  @override
+  String get backupErrorWrongPassword =>
+      'Wrong backup password; cannot open this backup';
+  @override
+  String get backupErrorInvalidPackageLayout =>
+      'Invalid path layout inside the backup package';
+  @override
+  String get backupErrorDuplicateEntry =>
+      'Duplicate entries inside the backup package';
+  @override
+  String get backupErrorUnsafePath =>
+      'The backup package contains an unsafe path';
+  @override
+  String get backupErrorPackageVersionUnsupported =>
+      'Unsupported backup version; please update the app';
+  @override
+  String get backupErrorInvalidManifest =>
+      'The backup manifest is incomplete or invalid; restore stopped';
+  @override
+  String get backupErrorChecksumMismatch =>
+      'Backup file or photo checksum mismatch; the content may be corrupted';
+  @override
+  String get backupErrorEncryptionModeMismatch =>
+      'Inconsistent encryption mode inside the backup package';
+  @override
+  String get backupErrorSettingsTooLarge =>
+      'Settings in this backup exceed the size limit';
+  @override
+  String get backupErrorPhotoMissing =>
+      'The backup is missing referenced photos';
+  @override
+  String get backupErrorLedgerSummaryOverflow =>
+      'Book amount total exceeds the supported range';
+  @override
+  String get backupErrorInvalidSettings =>
+      'Settings in this backup are invalid';
+  @override
+  String get backupErrorSettingsInvalidCategory =>
+      'The backup settings section contains book or local-only keys; rejected';
+  @override
+  String get backupErrorInvalidDomainSelection =>
+      'Invalid restore domain selection; nothing was changed';
+  @override
+  String get backupErrorInvalidPhotosMode =>
+      'This backup photo mode does not support this operation';
+  @override
+  String get backupErrorInvalidPhotoManifest =>
+      'Shared photo manifest is missing or invalid';
+  @override
+  String get backupErrorRestoreTicketInvalid =>
+      'Restore ticket is missing or no longer valid; run the preview again';
+  @override
+  String get backupErrorRestoreTicketExpired =>
+      'Restore ticket expired; run the preview again';
+  @override
+  String get backupErrorRestoreJournalUnsupported =>
+      'Unsupported restore journal version; run startup recovery or update the app';
+  @override
+  String get backupErrorRulesReloadFailed =>
+      'Failed to reload rules or subscriptions; retry or restart the app';
+  @override
+  String get backupErrorSettingsRestoreNoTarget =>
+      'Target database is missing, so settings cannot be written back; the ticket is kept until the target is repaired or startup recovery finishes';
+  @override
+  String get cloudPlainUploadRiskTitle => 'Upload an unencrypted backup?';
+  @override
+  String get cloudPlainUploadRiskBody =>
+      'No backup password is set, so this backup package will be uploaded unencrypted (plaintext); anyone with access to the cloud files can read its books, settings, and rules. This acknowledgement is needed only once.';
+  @override
+  String get cloudPlainUploadRiskConfirm => 'Upload anyway';
+  @override
+  String get cloudPlainUploadNeedsPassword =>
+      'No backup password is set: automatic upload was skipped. Set a backup password or manually confirm a plaintext upload';
+  @override
+  String get cloudPlainUploadAckRequired =>
+      'Plaintext upload risk not acknowledged; upload cancelled';
+  @override
+  String get rstarSelectDomainsTitle => 'Choose what to restore';
+  @override
+  String get rstarV5SelectionHint =>
+      'Settings only overwrite keys present in the backup; other local settings are kept. Restoring only settings/rules does not touch the book, photo generation, or migration confirmation. Choosing photos requires choosing the book as well.';
+  @override
+  String get rstarDomainLedger => 'Book (book data and database)';
+  @override
+  String get rstarDomainSettings => 'Settings';
+  @override
+  String get rstarDomainRules => 'Rules & subscriptions';
+  @override
+  String get rstarDomainPhotos => 'Photos';
+  @override
+  String get rstarPhotoMissingTitle => 'Referenced photos missing';
+  @override
+  String rstarPhotoMissingBody(int count, String keys) =>
+      '$count referenced photos are missing: $keys. Retry with photos included, or confirm to continue with missing photos (no cloud tombstones are created).';
+  @override
+  String get rstarPhotoMissingAllow => 'Allow missing and continue';
+  @override
+  String get rstarPhotoMissingSelectPhotos => 'Include photos and retry';
+  @override
+  String rstarPhotoMissingSummary(int count, String keys) =>
+      'Missing $count referenced photos: $keys';
 }

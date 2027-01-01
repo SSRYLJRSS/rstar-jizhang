@@ -1,6 +1,6 @@
-// 云上传统一管线（B1b1）：临时目录现打 `.rstar` 上传到云端 `v5/`，
-// 已存口令加密 / 无口令或读取失败按明文；不生成 `.db`、不依赖本地备份目录与
-// `cloud_include_bundle` 开关；临时目录始终清理。
+// 云上传统一管线（B1b1）：临时目录现打 v5 `external_sync` `.rstar` 上传到云端 `v5/`，
+// 已存口令加密 / 无口令须已确认 ack 才明文，读取失败直接失败不降明文；不生成 `.db`、
+// 不依赖本地备份目录与 `cloud_include_bundle` 开关；临时目录始终清理。
 //
 // 网络层用 fake transport、configs/备份生成用 RustLib mock、目录用
 // path_provider 方法通道指向临时根：不联网、不碰生产默认路径。
@@ -20,6 +20,7 @@ import 'package:rstar_flutter/src/cloud/photo_sync_service.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/cloud_page.dart';
 import 'package:rstar_flutter/src/pages/widgets/upload_settings_card.dart';
+import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
@@ -113,11 +114,13 @@ class _FakePasswordStore implements BackupPasswordStore {
     this.statusValue = const BackupPasswordStatus(has: true),
     this.password = 'password123',
     this.throwOnStatus = false,
+    this.throwOnGet = false,
   });
 
   BackupPasswordStatus statusValue;
   String? password;
   bool throwOnStatus;
+  bool throwOnGet;
 
   @override
   Future<BackupPasswordStatus> status() async {
@@ -126,7 +129,10 @@ class _FakePasswordStore implements BackupPasswordStore {
   }
 
   @override
-  Future<String?> getPassword() async => password;
+  Future<String?> getPassword() async {
+    if (throwOnGet) throw StateError('keystore read failed');
+    return password;
+  }
 
   @override
   Future<bool> setPassword(String value) async {
@@ -147,14 +153,39 @@ class _FakeConfigApi implements RustLibApi {
   _FakeConfigApi(this.values);
 
   final Map<String, String> values;
-  final List<({String dir, String? password})> rstarCalls =
-      <({String dir, String? password})>[];
+  final List<
+    ({
+      String dir,
+      String? password,
+      String appVersion,
+      RstarBackupPhotosMode photosMode,
+      int nowMs,
+    })
+  >
+  rstarCalls =
+      <
+        ({
+          String dir,
+          String? password,
+          String appVersion,
+          RstarBackupPhotosMode photosMode,
+          int nowMs,
+        })
+      >[];
+  final List<RstarBackupPhotosMode> estimateCalls = <RstarBackupPhotosMode>[];
+  int legacyRstarCalls = 0;
   int createBackupCalls = 0;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
     final name = invocation.memberName;
-    if (name == #crateApiEstimateRstarBackup) {
+    if (name == #crateApiEstimateRstarBackup ||
+        name == #crateApiEstimateRstarBackupV5) {
+      if (name == #crateApiEstimateRstarBackupV5) {
+        estimateCalls.add(
+          invocation.namedArguments[#photosMode] as RstarBackupPhotosMode,
+        );
+      }
       return Future<RstarBackupEstimateDto>.value(
         const RstarBackupEstimateDto(
           dbBytes: 1,
@@ -181,23 +212,45 @@ class _FakeConfigApi implements RustLibApi {
       throw StateError('云上传不应生成 .db 快照');
     }
     if (name == #crateApiCreateRstarBackup) {
+      legacyRstarCalls++;
+      throw StateError('云上传应走 createRstarBackupV5');
+    }
+    if (name == #crateApiCreateRstarBackupV5) {
       final dir = invocation.namedArguments[#dir] as String;
       final password = invocation.namedArguments[#password] as String?;
-      rstarCalls.add((dir: dir, password: password));
+      final appVersion = invocation.namedArguments[#appVersion] as String;
+      final photosMode =
+          invocation.namedArguments[#photosMode] as RstarBackupPhotosMode;
+      final nowMs = invocation.namedArguments[#nowMs] as int;
+      rstarCalls.add((
+        dir: dir,
+        password: password,
+        appVersion: appVersion,
+        photosMode: photosMode,
+        nowMs: nowMs,
+      ));
       final path = '$dir/$_tempRstarName';
       return File(path)
           .writeAsBytes(<int>[1, 2, 3, 4], flush: true)
           .then(
-            (_) => RstarBackupDto(
+            (_) => RstarBackupV5Dto(
               path: path,
               name: _tempRstarName,
               sizeBytes: 4,
-              createdMs: 0,
+              createdMs: nowMs,
               photoCount: 0,
               encrypted: password != null,
               formatVersion: 5,
               ruleOverrideIncluded: true,
               ruleSubscriptionCount: 0,
+              photosMode: photosMode,
+              photoScope: RstarPhotoScope.detailsOnly,
+              domains: const <RstarBackupDomain>[
+                RstarBackupDomain.ledger,
+                RstarBackupDomain.settings,
+                RstarBackupDomain.rules,
+              ],
+              settingsIncluded: true,
             ),
           );
     }
@@ -331,10 +384,16 @@ void main() {
     AlipanClient.debugTransport = transport;
     previousStore = BackupPasswords.replaceForTest(_FakePasswordStore());
     BackupService.debugStorageFreeBytes = (_) async => 1 << 40;
+    BackupService.debugAppVersion = () async => const AppVersion(
+      versionName: '2.5.1',
+      versionCode: 20501,
+      packageName: 'com.rstar.app',
+    );
   });
 
   tearDown(() {
     BackupService.debugStorageFreeBytes = null;
+    BackupService.debugAppVersion = null;
     BackupPasswords.replaceForTest(previousStore);
     AlipanClient.resetAuthDebugForTest();
     RustLib.dispose();
@@ -349,14 +408,24 @@ void main() {
       )
       .toList();
 
-  test('已存口令：临时 .rstar 加密生成并只上传到 v5，无 .db、临时目录已清理', () async {
+  test('已存口令：临时 v5 external_sync 加密生成并只上传到 v5，无 .db、临时目录已清理', () async {
     final outcome = await BackupService.uploadLatest();
 
     expect(outcome.rstarName, _tempRstarName);
     expect(api.createBackupCalls, 0);
+    expect(api.legacyRstarCalls, 0);
     expect(api.rstarCalls, hasLength(1));
     expect(api.rstarCalls.single.password, 'password123');
     expect(api.rstarCalls.single.dir, isNot(startsWith(backupDir.path)));
+    expect(
+      api.rstarCalls.single.photosMode,
+      RstarBackupPhotosMode.externalSync,
+    );
+    expect(api.rstarCalls.single.appVersion, '2.5.1');
+    expect(api.rstarCalls.single.nowMs, greaterThan(0));
+    expect(api.estimateCalls, <RstarBackupPhotosMode>[
+      RstarBackupPhotosMode.externalSync,
+    ]);
     expect(transport.created, <String>[_tempRstarName]);
     expect(transport.fileCreates.single.parent, 'v5-folder');
     expect(transport.created.where((n) => n.endsWith('.db')), isEmpty);
@@ -365,37 +434,103 @@ void main() {
     expect(configs[kAlipanLastUploadMsKey], isNotEmpty);
   });
 
-  test('无已存口令：按 B1 过渡上传明文 .rstar（password=null）', () async {
+  test('无已存口令且未确认 ack：拒绝上传，不生成包不发请求', () async {
     BackupPasswords.replaceForTest(
       _FakePasswordStore(statusValue: const BackupPasswordStatus(has: false)),
     );
+
+    await expectLater(
+      BackupService.uploadLatest(),
+      throwsA(
+        isA<AlipanException>().having(
+          (e) => e.code,
+          'code',
+          'cloud_plain_upload_ack_required',
+        ),
+      ),
+    );
+    expect(api.rstarCalls, isEmpty);
+    expect(api.estimateCalls, isEmpty);
+    expect(transport.created, isEmpty);
+    expect(transport.fileCreates, isEmpty);
+    expect(configs.containsKey(kAlipanLastUploadMsKey), isFalse);
+    expect(configs.containsKey(kAlipanLastUploadNameKey), isFalse);
+    expect(leftoverUploadDirs(), isEmpty);
+  });
+
+  test('无已存口令但已持久化 ack：上传明文 v5 external_sync（password=null）', () async {
+    BackupPasswords.replaceForTest(
+      _FakePasswordStore(statusValue: const BackupPasswordStatus(has: false)),
+    );
+    configs[kCloudPlainUploadAckKey] = '1';
 
     final outcome = await BackupService.uploadLatest();
 
     expect(outcome.rstarName, _tempRstarName);
     expect(api.rstarCalls.single.password, isNull);
+    expect(
+      api.rstarCalls.single.photosMode,
+      RstarBackupPhotosMode.externalSync,
+    );
+    expect(api.rstarCalls.single.appVersion, '2.5.1');
+    expect(api.estimateCalls, <RstarBackupPhotosMode>[
+      RstarBackupPhotosMode.externalSync,
+    ]);
     expect(transport.created, <String>[_tempRstarName]);
     expect(transport.fileCreates.single.parent, 'v5-folder');
     expect(leftoverUploadDirs(), isEmpty);
   });
 
-  test('口令子系统异常：不阻断上传，降级明文 .rstar', () async {
+  test('口令子系统异常：直接失败不降明文', () async {
     BackupPasswords.replaceForTest(_FakePasswordStore(throwOnStatus: true));
 
-    final outcome = await BackupService.uploadLatest();
-
-    expect(outcome.rstarName, _tempRstarName);
-    expect(api.rstarCalls.single.password, isNull);
-    expect(transport.created, <String>[_tempRstarName]);
+    await expectLater(
+      BackupService.uploadLatest(),
+      throwsA(
+        isA<AlipanException>().having(
+          (e) => e.code,
+          'code',
+          'backup_password_unavailable',
+        ),
+      ),
+    );
+    expect(api.rstarCalls, isEmpty);
+    expect(transport.created, isEmpty);
+    expect(leftoverUploadDirs(), isEmpty);
   });
 
-  test('口令读取返回空：按无口令明文上传', () async {
+  test('已设置口令但读取返回空：失败不降明文', () async {
     BackupPasswords.replaceForTest(_FakePasswordStore(password: ''));
 
-    final outcome = await BackupService.uploadLatest();
+    await expectLater(
+      BackupService.uploadLatest(),
+      throwsA(
+        isA<AlipanException>().having(
+          (e) => e.code,
+          'code',
+          'backup_password_unavailable',
+        ),
+      ),
+    );
+    expect(api.rstarCalls, isEmpty);
+    expect(transport.created, isEmpty);
+  });
 
-    expect(outcome.rstarName, _tempRstarName);
-    expect(api.rstarCalls.single.password, isNull);
+  test('口令读取抛异常：失败不降明文', () async {
+    BackupPasswords.replaceForTest(_FakePasswordStore(throwOnGet: true));
+
+    await expectLater(
+      BackupService.uploadLatest(),
+      throwsA(
+        isA<AlipanException>().having(
+          (e) => e.code,
+          'code',
+          'backup_password_unavailable',
+        ),
+      ),
+    );
+    expect(api.rstarCalls, isEmpty);
+    expect(transport.created, isEmpty);
   });
 
   test('忽略 include_bundle 开关与本地备份目录：只上传临时 .rstar', () async {

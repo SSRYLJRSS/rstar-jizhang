@@ -3,12 +3,12 @@
 // 目录 = 应用外置私有目录（Android 10+ 免权限，可用文件管理器/数据线取走）；
 // 备份/恢复本体在 Rust（`create_backup` / `restore_backup`），本文件只做编排。
 //
-// 云上传只走一条统一管线：在临时目录现打一份独立 `.rstar` 上传到云端 `v5/`
-// （已存口令 = v3 AES-256；读取失败/无口令按 B1 过渡先传明文 v4），
-// 临时目录在 `finally` 删除，不落备份记录、不碰本地自动备份目录。
+// 云上传只走一条统一管线：在临时目录现打一份独立 v5 `external_sync` 包上传到
+// 云端 `v5/`（已存口令 = AES-256；无口令须已持久化一次性明文确认 ack，口令读取
+// 失败直接失败不降明文），临时目录在 `finally` 删除，不落备份记录、不碰本地
+// 自动备份目录。
 //
-// `.rstar` v3（有口令，含规则/订阅加密）与 v4（无口令，明文含规则/订阅）；
-// 自动备份无已存口令时不生成明文 v4，只跳过并写提示。
+// 本地立即备份/自动备份写 v5 `embedded`；无已存口令的自动本地备份不生成明文包。
 library;
 
 import 'dart:async';
@@ -61,6 +61,9 @@ const String kCloudIncludeBundleKey = 'cloud_include_bundle';
 
 /// 上次已上传的加密包文件名（去重）。
 const String kCloudLastBundleNameKey = 'cloud_last_bundle_name';
+
+/// 无已存口令时手动云上传/开启自动上传的一次性明文风险确认（本机 Excluded）。
+const String kCloudPlainUploadAckKey = 'cloud_plain_upload_ack';
 
 /// 本地 `.rstar` 备份文件（不解密，仅文件元数据）。
 class RstarFileInfo {
@@ -117,6 +120,18 @@ class BackupService {
     );
   }
 
+  static Future<void> _ensureRstarSpace(
+    String path,
+    RstarBackupPhotosMode mode,
+  ) async {
+    final estimate = await estimateRstarBackupV5(photosMode: mode);
+    await ensureStorageSpace(
+      path: path,
+      requiredBytes: estimate.requiredFreeBytes.toInt(),
+      freeBytes: debugStorageFreeBytes ?? PlatformChannel.storageFreeBytes,
+    );
+  }
+
   /// 备份目录（不存在则创建）。
   static Future<String> backupDir() async {
     final cached = _cachedDir;
@@ -164,21 +179,21 @@ class BackupService {
     return out;
   }
 
-  /// 立即备份为 `.rstar`（含规则覆盖与受管订阅）。
+  /// 立即备份为 `.rstar` v5 本地 `embedded` 包（含规则覆盖与受管订阅）。
   ///
-  /// `password == null` 生成 v4 明文包；`password != null` 生成 v3 AES-256 包。
-  static Future<RstarBackupDto> createRstarNow({String? password}) async {
+  /// `password == null` 生成明文包；`password != null` 生成 AES-256 包。
+  static Future<RstarBackupV5Dto> createRstarNow({String? password}) async {
     final dir = await backupDir();
-    await _ensureBackupSpace(dir);
-    final dto = await createRstarBackup(
+    await _ensureRstarSpace(dir, RstarBackupPhotosMode.embedded);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final dto = await createRstarBackupV5(
       dir: dir,
       password: password,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
+      nowMs: now,
+      appVersion: await _resolveAppVersion(),
+      photosMode: RstarBackupPhotosMode.embedded,
     );
-    await setConfig(
-      key: kBackupLastMsKey,
-      value: '${DateTime.now().millisecondsSinceEpoch}',
-    );
+    await setConfig(key: kBackupLastMsKey, value: '$now');
     await setConfig(key: kBackupLastErrorKey, value: '');
     final keep = int.tryParse(await getConfig(key: kAutoBackupKeepKey)) ?? 5;
     await _pruneRstar(keep);
@@ -278,6 +293,22 @@ class BackupService {
           : kAlipanUploadInstant;
       if (instant && mode != kAlipanUploadInstant) return;
       if (!instant && mode != kAlipanUploadDaily) return;
+      // 无已存口令且未持久化一次明文确认：自动上传跳过并提示设置口令，
+      // 不降级为未经确认的明文上传；密码子系统异常同样不降级。
+      bool hasSavedPassword;
+      try {
+        hasSavedPassword = (await BackupPasswords.store.status()).has;
+      } catch (_) {
+        await _setCloudError(s.backupPasswordUnavailable);
+        return;
+      }
+      if (!hasSavedPassword) {
+        final ack = await getConfig(key: kCloudPlainUploadAckKey);
+        if (ack != '1') {
+          await _setCloudError(s.cloudPlainUploadNeedsPassword);
+          return;
+        }
+      }
       final now = DateTime.now().millisecondsSinceEpoch;
       final lastSuccess =
           int.tryParse(await getConfig(key: kAlipanLastUploadMsKey)) ?? 0;
@@ -326,8 +357,12 @@ class BackupService {
     var attemptRecorded = false;
     var networkDisabled = false;
     try {
+      final password = await _resolveCloudUploadPassword();
+      final appVersion = await _resolveAppVersion();
       final temp = await getTemporaryDirectory();
-      final estimate = await estimateRstarBackup();
+      final estimate = await estimateRstarBackupV5(
+        photosMode: RstarBackupPhotosMode.externalSync,
+      );
       await ensureStorageSpace(
         path: temp.path,
         requiredBytes: estimate.requiredFreeBytes.toInt(),
@@ -336,22 +371,12 @@ class BackupService {
       final createdWork = Directory('${temp.path}/rstar-upload-$now');
       work = createdWork;
       await createdWork.create(recursive: true);
-      String? password;
-      try {
-        final status = await BackupPasswords.store.status();
-        if (status.has) {
-          final saved = await BackupPasswords.store.getPassword();
-          if (saved != null && saved.isNotEmpty) password = saved;
-        }
-      } catch (_) {
-        // B1 过渡：口令子系统不可用/读取失败时先传明文 `.rstar`，
-        // 不写任何降级状态；无密码风险提示确认弹窗在后续 UI 批次补齐。
-        password = null;
-      }
-      final pkg = await createRstarBackup(
+      final pkg = await createRstarBackupV5(
         dir: createdWork.path,
         password: password,
         nowMs: now,
+        appVersion: appVersion,
+        photosMode: RstarBackupPhotosMode.externalSync,
       );
       await _guardCloud();
       final uploaded = await uploadRefuse(File(pkg.path), pkg.name, '.rstar');
@@ -393,6 +418,47 @@ class BackupService {
         }
       }
     }
+  }
+
+  /// 读取云上传口令：已设置则必须成功读取（失败直接失败不降明文）；
+  /// 未设置则要求本机一次性明文风险确认 ack，否则拒绝上传。
+  static Future<String?> _resolveCloudUploadPassword() async {
+    final s = _strings();
+    final BackupPasswordStatus status;
+    try {
+      status = await BackupPasswords.store.status();
+    } catch (_) {
+      throw AlipanException(
+        s.backupPasswordUnavailable,
+        code: 'backup_password_unavailable',
+      );
+    }
+    if (status.has) {
+      final String? saved;
+      try {
+        saved = await BackupPasswords.store.getPassword();
+      } catch (_) {
+        throw AlipanException(
+          s.backupPasswordUnavailable,
+          code: 'backup_password_unavailable',
+        );
+      }
+      if (saved == null || saved.isEmpty) {
+        throw AlipanException(
+          s.backupPasswordUnavailable,
+          code: 'backup_password_unavailable',
+        );
+      }
+      return saved;
+    }
+    final ack = await getConfig(key: kCloudPlainUploadAckKey);
+    if (ack != '1') {
+      throw AlipanException(
+        s.cloudPlainUploadAckRequired,
+        code: 'cloud_plain_upload_ack_required',
+      );
+    }
+    return null;
   }
 
   /// 以 `refuse` 上传到 `v5/`；同名同大小视为已上传，同名不同大小用 `-N` 重试。
@@ -475,8 +541,8 @@ class BackupService {
 
   /// 自动备份检查（App 启动 / 回前台时调用）。
   ///
-  /// 有已存口令 → 生成 v3 AES-256 加密包（含规则与订阅）；
-  /// 无已存口令（或口令不可用）→ 跳过本轮，不生成明文 v4、不写/覆盖 `.rstar`、
+  /// 有已存口令 → 生成 v5 `embedded` AES-256 加密包（含规则与订阅）；
+  /// 无已存口令（或口令不可用）→ 跳过本轮，不生成明文包、不写/覆盖 `.rstar`、
   /// 不推进成功时间，只写提示状态；密码子系统异常同样不降级明文。
   static Future<bool> maybeAutoBackup() async {
     // 恢复期间不写备份（库/照片代正在整组替换）。
@@ -511,7 +577,7 @@ class BackupService {
       try {
         final status = await BackupPasswords.store.status();
         if (!status.has) {
-          // 自动备份含规则与订阅：无已存口令（或密码不可用）时绝不生成明文 v4，
+          // 自动备份含规则与订阅：无已存口令（或密码不可用）时绝不生成明文包，
           // 跳过本轮并持久化提示，不推进成功时间、不写/覆盖 .rstar。
           await setConfig(
             key: kBackupLastErrorKey,
@@ -520,7 +586,7 @@ class BackupService {
           return false;
         }
         password = await BackupPasswords.store.getPassword();
-        if (password == null) {
+        if (password == null || password.isEmpty) {
           await setConfig(
             key: kBackupLastErrorKey,
             value: _strings().backupPasswordUnavailable,

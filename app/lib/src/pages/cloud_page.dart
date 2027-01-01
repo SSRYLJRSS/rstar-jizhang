@@ -442,6 +442,7 @@ class _CloudPageState extends State<CloudPage> {
     }
     setState(() => _busy = true);
     try {
+      if (!await _ensurePlainUploadAck(s) || !mounted) return;
       await BackupService.uploadLatest();
       await _reload();
       _toast(s.backupDone);
@@ -454,10 +455,57 @@ class _CloudPageState extends State<CloudPage> {
     }
   }
 
+  /// 无已存口令时要求一次性明文风险确认并持久化 ack；口令读取失败不降明文。
+  Future<bool> _ensurePlainUploadAck(RstarStrings s) async {
+    final BackupPasswordStatus status;
+    try {
+      status = await BackupPasswords.store.status();
+    } catch (_) {
+      if (mounted) _toast(s.backupPasswordUnavailable);
+      return false;
+    }
+    if (status.has) return true;
+    final existing = await getConfig(key: kCloudPlainUploadAckKey);
+    if (existing == '1') return true;
+    if (!mounted) return false;
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.cloudPlainUploadRiskTitle),
+        content: Text(s.cloudPlainUploadRiskBody),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop<bool>(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop<bool>(true),
+            child: Text(s.cloudPlainUploadRiskConfirm),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return false;
+    await setConfig(key: kCloudPlainUploadAckKey, value: '1');
+    return true;
+  }
+
   Future<void> _setAuto(bool value) async {
     final snap = _snap;
     if (snap == null) return;
     final s = stringsOf(context);
+    if (value) {
+      try {
+        if (!await _ensurePlainUploadAck(s)) return;
+      } catch (e) {
+        if (mounted) {
+          _toast(userError(e, s, fallback: s.settingsSaveFailed));
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
     setState(() => _snap = snap.copyWith(auto: value));
     try {
       await setConfig(key: kAlipanAuto, value: value ? '1' : '0');
@@ -868,7 +916,7 @@ class _CloudPageState extends State<CloudPage> {
       final temp = await CloudRestoreTemp.directory();
       await ensureStorageSpace(
         path: temp.path,
-        requiredBytes: candidate.ledger.size,
+        requiredBytes: candidate.totalBytes,
       );
       dest = await CloudRestoreTemp.allocate('rstar');
       final download =
@@ -890,6 +938,10 @@ class _CloudPageState extends State<CloudPage> {
         path: dest,
         name: candidate.ledger.name,
         cloudPasswordHint: true,
+        attachExternalPhotos: _photoRestore is PhotoExternalAttachController
+            ? (_photoRestore as PhotoExternalAttachController)
+                  .attachExternalPhotos
+            : null,
         afterCommit: () async {
           final custom = widget.afterRestore;
           if (custom != null) await custom();
@@ -899,8 +951,15 @@ class _CloudPageState extends State<CloudPage> {
       if (!mounted) return;
       if (outcome.committed) {
         final noticeText = restoreNetworkNoticeText(s, outcome.noticeKey);
+        final missingText = outcome.missingPhotoKeys.isEmpty
+            ? null
+            : s.rstarPhotoMissingSummary(
+                outcome.missingPhotoKeys.length,
+                outcome.missingPhotoKeys.take(5).join(', '),
+              );
         _toast(
           noticeText ??
+              missingText ??
               (wasCloudConnected
                   ? s.backupRestoreCloudKept
                   : s.backupRestoreCloudRelogin),

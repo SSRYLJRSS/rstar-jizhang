@@ -56,6 +56,15 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
       (e.code ?? '').trim().toLowerCase() == 'network_disabled') {
     return s.alipanErrorNetworkDisabled;
   }
+  if (e is AlipanException) {
+    final code = (e.code ?? '').trim().toLowerCase();
+    if (code == 'backup_password_unavailable') {
+      return s.backupPasswordUnavailable;
+    }
+    if (code == 'cloud_plain_upload_ack_required') {
+      return s.cloudPlainUploadAckRequired;
+    }
+  }
   if (e is NetworkDisabledException ||
       _networkDisabledCodePattern.hasMatch(message)) {
     return s.networkDisabledGeneric;
@@ -83,6 +92,8 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
       !message.contains('PHOTO_EXPORT_ERR:')) {
     return exportErrorText(e, s);
   }
+  final rstarV5 = rstarV5ErrorText(e, s);
+  if (rstarV5 != null) return rstarV5;
   // 账户导出裸码（无机器前缀）由账户导出与统一账单包共用，优先于关键词兜底。
   if (message.contains('account_export_duplicate_name')) {
     return s.accountInitErrExportDuplicateName;
@@ -143,6 +154,199 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
   if (_containsAny(raw, _networkHints)) return s.errNetwork;
   if (_containsAny(raw, _permissionHints)) return s.errPermission;
   return fallback ?? s.errGeneric;
+}
+
+/// `.rstar` v5 稳定错误码（ADR-0112 §4）。匹配码首或 `码:` / `码 ` 边界，
+/// 避免底层旧包装的 `非法数据: ` 前缀或正文中的同名词污染分派。
+String? rstarV5ErrorCode(Object e) {
+  final message = errorText(e).trim();
+  if (message.isEmpty) return null;
+  if (_hasRstarCodeBoundary(message, 'MIGRATION_ERR:confirmation_required')) {
+    return 'MIGRATION_ERR:confirmation_required';
+  }
+  for (final code in _rstarV5ErrorCodes) {
+    if (_hasRstarCodeBoundary(message, code)) {
+      return code;
+    }
+  }
+  return null;
+}
+
+bool _hasRstarCodeBoundary(String message, String code) {
+  if (!message.startsWith(code)) return false;
+  if (message.length == code.length) return true;
+  final next = message[code.length];
+  return next == ':' || next == ' ' || next == ';';
+}
+
+const List<String> _rstarV5ErrorCodes = <String>[
+  'backup_too_many_photos',
+  'backup_package_too_many_entries',
+  'backup_photo_too_large',
+  'backup_db_too_large',
+  'backup_manifest_too_large',
+  'backup_compression_ratio',
+  'backup_package_overflow',
+  'rules_backup_too_large',
+  'rules_backup_too_many',
+  'rules_backup_entry_invalid',
+  'rules_backup_corrupt',
+  'backup_settings_too_large',
+  'backup_photo_missing',
+  'ledger_summary_overflow',
+  'settings_invalid_category',
+  'settings_restore_no_target',
+  'invalid_domain_selection',
+  'invalid_photos_mode',
+  'invalid_photo_manifest',
+  'package_version_unsupported',
+  'encryption_mode_mismatch',
+  'invalid_package_layout',
+  'unsupported_encryption',
+  'invalid_manifest',
+  'invalid_settings',
+  'checksum_mismatch',
+  'duplicate_entry',
+  'restore_ticket_invalid',
+  'restore_ticket_expired',
+  'restore_journal_unsupported',
+  'rules_reload_failed',
+  'invalid_zip',
+  'wrong_password',
+  'unsafe_path',
+  'photo_missing',
+  'rules_target_changed',
+  'preview_changed',
+  'restore_failed',
+  'rollback_incomplete',
+];
+
+/// 解析 `photo_missing` 错误文本附带的缺失键清单（与 Rust 编码同口径）。
+List<String> missingPhotoKeysFromError(Object e) {
+  final message = errorText(e);
+  const marker = 'missing_photo_keys=';
+  final pos = message.indexOf(marker);
+  if (pos < 0) return const <String>[];
+  final rest = message.substring(pos + marker.length);
+  final semi = rest.indexOf(';');
+  final list = semi < 0 ? rest : rest.substring(0, semi);
+  if (list.isEmpty) return const <String>[];
+  return list.split(',').map(_decodeMissingPhotoKey).toList();
+}
+
+String _decodeMissingPhotoKey(String text) {
+  final out = StringBuffer();
+  for (var i = 0; i < text.length; i++) {
+    final ch = text[i];
+    if (ch == '%' && i + 2 < text.length) {
+      final pair = text.substring(i + 1, i + 3);
+      final decoded = switch (pair) {
+        '25' => '%',
+        '2C' => ',',
+        '3B' => ';',
+        _ => null,
+      };
+      if (decoded != null) {
+        out.write(decoded);
+        i += 2;
+        continue;
+      }
+    }
+    out.write(ch);
+  }
+  return out.toString();
+}
+
+/// `.rstar` v5 稳定错误码 → 本地化文案；非 v5 码返回 null 交给后续分派。
+String? rstarV5ErrorText(Object e, RstarStrings s) {
+  final code = rstarV5ErrorCode(e);
+  if (code == null) return null;
+  switch (code) {
+    case 'backup_too_many_photos':
+      return s.backupErrorTooManyPhotos;
+    case 'backup_package_too_many_entries':
+      return s.backupErrorTooManyEntries;
+    case 'backup_photo_too_large':
+      return s.backupErrorPhotoTooLarge;
+    case 'backup_db_too_large':
+      return s.backupErrorDbTooLarge;
+    case 'backup_manifest_too_large':
+      return s.backupErrorManifestTooLarge;
+    case 'backup_compression_ratio':
+      return s.backupErrorCompressionRatio;
+    case 'backup_package_overflow':
+      return s.backupErrorPackageOverflow;
+    case 'rules_backup_too_large':
+      return s.backupRulesErrorTooLarge;
+    case 'rules_backup_too_many':
+      return s.backupRulesErrorTooMany;
+    case 'rules_backup_entry_invalid':
+      return s.backupRulesErrorEntryInvalid;
+    case 'rules_backup_corrupt':
+      return s.backupRulesErrorCorrupt;
+    case 'rules_target_changed':
+      return s.backupRulesErrorTargetChanged;
+    case 'invalid_zip':
+      return s.backupErrorInvalidZip;
+    case 'unsupported_encryption':
+      return s.backupErrorUnsupportedEncryption;
+    case 'wrong_password':
+      return s.backupErrorWrongPassword;
+    case 'invalid_package_layout':
+      return s.backupErrorInvalidPackageLayout;
+    case 'duplicate_entry':
+      return s.backupErrorDuplicateEntry;
+    case 'unsafe_path':
+      return s.backupErrorUnsafePath;
+    case 'package_version_unsupported':
+      return s.backupErrorPackageVersionUnsupported;
+    case 'invalid_manifest':
+      return s.backupErrorInvalidManifest;
+    case 'checksum_mismatch':
+      return s.backupErrorChecksumMismatch;
+    case 'encryption_mode_mismatch':
+      return s.backupErrorEncryptionModeMismatch;
+    case 'backup_settings_too_large':
+      return s.backupErrorSettingsTooLarge;
+    case 'backup_photo_missing':
+      return s.backupErrorPhotoMissing;
+    case 'ledger_summary_overflow':
+      return s.backupErrorLedgerSummaryOverflow;
+    case 'invalid_settings':
+      return s.backupErrorInvalidSettings;
+    case 'settings_invalid_category':
+      return s.backupErrorSettingsInvalidCategory;
+    case 'invalid_domain_selection':
+      return s.backupErrorInvalidDomainSelection;
+    case 'invalid_photos_mode':
+      return s.backupErrorInvalidPhotosMode;
+    case 'invalid_photo_manifest':
+      return s.backupErrorInvalidPhotoManifest;
+    case 'photo_missing':
+      final keys = missingPhotoKeysFromError(e);
+      if (keys.isEmpty) return s.backupErrorPhotoMissing;
+      return s.rstarPhotoMissingSummary(keys.length, keys.join(', '));
+    case 'restore_ticket_invalid':
+      return s.backupErrorRestoreTicketInvalid;
+    case 'restore_ticket_expired':
+      return s.backupErrorRestoreTicketExpired;
+    case 'restore_journal_unsupported':
+      return s.backupErrorRestoreJournalUnsupported;
+    case 'rollback_incomplete':
+      return rescueErrorText(e, s);
+    case 'rules_reload_failed':
+      return s.backupErrorRulesReloadFailed;
+    case 'settings_restore_no_target':
+      return s.backupErrorSettingsRestoreNoTarget;
+    case 'MIGRATION_ERR:confirmation_required':
+      return s.migrationErrConfirmationRequired;
+    case 'preview_changed':
+      return s.backupRulesErrorTargetChanged;
+    case 'restore_failed':
+      return s.backupRestoreFailed;
+    default:
+      return null;
+  }
 }
 
 /// 跨账本转移异常 → 本地化文案（ADR-0075 §2/§7）。

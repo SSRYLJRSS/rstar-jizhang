@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../network_gate.dart';
+import '../rust/api.dart';
 import 'alipan.dart';
 import 'alipan_cloud.dart';
 import 'backup_records.dart';
@@ -72,7 +73,7 @@ class CloudRestoreCandidate {
   /// 引用照片数（meta 缺失/`.rstar` = 0）。
   final int photoCount;
 
-  /// 预计恢复数据量（账本 + manifest 照片字节；`.rstar` = 包大小）。
+  /// 预计恢复数据量（账本 + manifest 照片字节；`v5Rstar` = 包大小 + 共享照片）。
   final int totalBytes;
 
   /// 候选分类（决定走配对恢复还是 `.rstar` 恢复管线）。
@@ -109,8 +110,22 @@ abstract class PhotoRestoreController {
   Future<void> cancel(LedgerRestorePreview preview);
 }
 
+/// 可选的 external_sync 共享照片挂载能力（生产由 [PhotoRestoreService] 提供）。
+abstract class PhotoExternalAttachController {
+  /// 把云端共享照片下载到票据私有暂存并按冻结布局挂载。
+  ///
+  /// 缺图且 `allowMissingPhotos=false` 时由 bridge 返回可重试的 `photo_missing`，
+  /// 票据与已下载的暂存保持不变。
+  Future<RstarExternalAttachDto> attachExternalPhotos({
+    required String ticket,
+    required RstarRestorePreviewDto preview,
+    required bool allowMissingPhotos,
+  });
+}
+
 /// 生产实现。
-class PhotoRestoreService implements PhotoRestoreController {
+class PhotoRestoreService
+    implements PhotoRestoreController, PhotoExternalAttachController {
   PhotoRestoreService._();
 
   /// 全局单例。
@@ -147,6 +162,44 @@ class PhotoRestoreService implements PhotoRestoreController {
       for (final file in manifests) ?_manifestVersion(file.name): file,
     };
     final out = <CloudRestoreCandidate>[];
+    var sharedPhotoBytesLoaded = false;
+    var sharedPhotoBytes = 0;
+    Future<int> resolveSharedPhotoBytes() async {
+      if (sharedPhotoBytesLoaded) return sharedPhotoBytes;
+      sharedPhotoBytesLoaded = true;
+      var declaredBytes = 0;
+      var parsed = false;
+      final versions = manifestByVersion.keys.toList()..sort();
+      for (final version in versions.reversed) {
+        final text = await _cloud.readCloudText(manifestByVersion[version]!);
+        if (text == null) continue;
+        try {
+          final manifest = PhotoManifest.parse(text, version: version);
+          for (final photo in manifest.photos.values) {
+            declaredBytes += photo.size > 0 ? photo.size : 0;
+          }
+          parsed = true;
+          break;
+        } catch (_) {
+          // 继续尝试更旧的 manifest；全部不可解析时回退远端照片大小。
+        }
+      }
+      if (parsed) {
+        sharedPhotoBytes = declaredBytes;
+        return sharedPhotoBytes;
+      }
+      var remoteBytes = 0;
+      try {
+        for (final file in await _cloud.listPhotoFiles()) {
+          remoteBytes += file.size > 0 ? file.size : 0;
+        }
+      } catch (_) {
+        remoteBytes = 0;
+      }
+      sharedPhotoBytes = remoteBytes;
+      return sharedPhotoBytes;
+    }
+
     for (final ledger in files) {
       final lower = ledger.name.toLowerCase();
       if (lower.endsWith('.rstar')) {
@@ -215,6 +268,7 @@ class PhotoRestoreService implements PhotoRestoreController {
     }
     for (final bundle in v5Files) {
       if (!bundle.name.toLowerCase().endsWith('.rstar')) continue;
+      final photoBytes = await resolveSharedPhotoBytes();
       out.add(
         CloudRestoreCandidate(
           ledger: bundle,
@@ -222,7 +276,7 @@ class PhotoRestoreService implements PhotoRestoreController {
           metaMissing: false,
           detailCount: 0,
           photoCount: 0,
-          totalBytes: bundle.size,
+          totalBytes: bundle.size + photoBytes,
           kind: CloudRestoreKind.v5Rstar,
         ),
       );
@@ -255,6 +309,106 @@ class PhotoRestoreService implements PhotoRestoreController {
   Future<void> cancel(LedgerRestorePreview preview) async {
     await (await _restore()).cancel(preview);
   }
+
+  @override
+  Future<RstarExternalAttachDto> attachExternalPhotos({
+    required String ticket,
+    required RstarRestorePreviewDto preview,
+    required bool allowMissingPhotos,
+  }) async {
+    await _guardRestoreNetwork();
+    final staging = preview.externalStagingDir;
+    if (staging == null || staging.isEmpty) {
+      throw const BridgeError(
+        message: 'invalid_photos_mode: 票据没有 external_sync 暂存目录',
+      );
+    }
+    final sep = Platform.pathSeparator;
+    final stagingDir = Directory(staging);
+    await _rejectStagingLink(staging);
+    await stagingDir.create(recursive: true);
+    final manifests = await _cloud.listManifestFiles();
+    CloudFile? manifestFile;
+    final wantVersion = preview.photoManifestVersion.toInt();
+    for (final file in manifests) {
+      if (_manifestVersion(file.name) == wantVersion) {
+        manifestFile = file;
+        break;
+      }
+    }
+    if (manifestFile == null) {
+      throw const BridgeError(
+        message: 'invalid_photo_manifest: 共享照片 manifest 缺失',
+      );
+    }
+    final manifestText = await _cloud.readCloudText(manifestFile);
+    if (manifestText == null) {
+      throw const BridgeError(
+        message: 'invalid_photo_manifest: 共享照片 manifest 缺失',
+      );
+    }
+    final manifestPath = '$staging${sep}manifest.json';
+    await _rejectStagingLink(manifestPath);
+    await File(manifestPath).writeAsString(manifestText, flush: true);
+    final keys = await rstarExternalPhotoKeys(ticket: ticket);
+    final photosDirPath = '$staging${sep}photos';
+    await _rejectStagingLink(photosDirPath);
+    await Directory(photosDirPath).create(recursive: true);
+    final remoteByName = <String, CloudFile>{
+      for (final file in await _cloud.listPhotoFiles()) file.name: file,
+    };
+    for (final key in keys) {
+      final segments = _stagingKeySegments(key);
+      if (segments == null) continue;
+      final cloud = remoteByName[photoRemoteNameForKey(key)];
+      if (cloud == null) continue;
+      var current = photosDirPath;
+      var linked = false;
+      for (final segment in segments) {
+        current = '$current$sep$segment';
+        if (await FileSystemEntity.isLink(current)) {
+          linked = true;
+          break;
+        }
+      }
+      if (linked) {
+        throw const BridgeError(message: 'unsafe_path: 暂存照片路径不得为符号链接');
+      }
+      final dest = current;
+      await Directory(dest).parent.create(recursive: true);
+      await _cloud.download(cloud, dest);
+    }
+    return attachRstarExternalPhotos(
+      ticket: ticket,
+      photosDir: photosDirPath,
+      manifestPath: manifestPath,
+      allowMissingPhotos: allowMissingPhotos,
+    );
+  }
+}
+
+Future<void> _rejectStagingLink(String path) async {
+  if (await FileSystemEntity.isLink(path)) {
+    throw const BridgeError(message: 'unsafe_path: 暂存路径不得为符号链接');
+  }
+}
+
+List<String>? _stagingKeySegments(String key) {
+  if (key.isEmpty ||
+      key.length > 256 ||
+      key.contains('\\') ||
+      key.contains(':') ||
+      key.startsWith('/')) {
+    return null;
+  }
+  final parts = key.split('/');
+  for (final part in parts) {
+    if (part.isEmpty || part == '.' || part == '..') return null;
+    for (final rune in part.runes) {
+      if (rune < 0x20 || (rune >= 0x7f && rune <= 0x9f)) return null;
+    }
+  }
+  return parts;
 }
 
 int? _manifestVersion(String name) {

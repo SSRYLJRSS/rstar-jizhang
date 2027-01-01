@@ -731,6 +731,13 @@ class _BackupPageState extends State<BackupPage> {
     );
     if (outcome.error.isNotEmpty) {
       _toast('${s.rstarRestoreFailed}：${outcome.error}');
+    } else if (outcome.committed && outcome.missingPhotoKeys.isNotEmpty) {
+      _toast(
+        s.rstarPhotoMissingSummary(
+          outcome.missingPhotoKeys.length,
+          outcome.missingPhotoKeys.take(5).join(', '),
+        ),
+      );
     }
     return (ok: outcome.committed, noticeKey: outcome.noticeKey);
   }

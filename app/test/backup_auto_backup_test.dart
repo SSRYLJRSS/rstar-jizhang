@@ -1,5 +1,5 @@
 // 自动备份口令门（M5 / ADR-0082 Q4-B）：无已存口令跳过本轮、不写/不覆盖 `.rstar`、
-// 不推进成功时间、写提示键；有口令自动生成 v3 加密包。
+// 不推进成功时间、写提示键；有口令自动生成 v5 `embedded` 加密包。
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
@@ -13,6 +13,7 @@ import 'package:rstar_flutter/src/db.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/backup_page.dart';
+import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/platform/storage_space.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
@@ -65,13 +66,37 @@ class _FakePasswordStore implements BackupPasswordStore {
 
 class _FakeAutoApi implements RustLibApi {
   final Map<String, String> configs = <String, String>{};
-  final List<({String? password, String dir})> createRstarCalls =
-      <({String? password, String dir})>[];
+  final List<
+    ({
+      String? password,
+      String dir,
+      String appVersion,
+      RstarBackupPhotosMode photosMode,
+      int nowMs,
+    })
+  >
+  createRstarCalls =
+      <
+        ({
+          String? password,
+          String dir,
+          String appVersion,
+          RstarBackupPhotosMode photosMode,
+          int nowMs,
+        })
+      >[];
+  final List<RstarBackupPhotosMode> estimateCalls = <RstarBackupPhotosMode>[];
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
     final name = invocation.memberName;
-    if (name == #crateApiEstimateRstarBackup) {
+    if (name == #crateApiEstimateRstarBackup ||
+        name == #crateApiEstimateRstarBackupV5) {
+      if (name == #crateApiEstimateRstarBackupV5) {
+        estimateCalls.add(
+          invocation.namedArguments[#photosMode] as RstarBackupPhotosMode,
+        );
+      }
       return Future<RstarBackupEstimateDto>.value(
         const RstarBackupEstimateDto(
           dbBytes: 1,
@@ -93,23 +118,45 @@ class _FakeAutoApi implements RustLibApi {
       configs[key] = invocation.namedArguments[#value] as String;
       return Future<void>.value();
     }
-    if (name == #crateApiCreateRstarBackup) {
+    if (name == #crateApiCreateRstarBackupV5) {
       final dir = invocation.namedArguments[#dir] as String;
       final password = invocation.namedArguments[#password] as String?;
-      createRstarCalls.add((password: password, dir: dir));
-      return Future<RstarBackupDto>.value(
-        RstarBackupDto(
+      final appVersion = invocation.namedArguments[#appVersion] as String;
+      final photosMode =
+          invocation.namedArguments[#photosMode] as RstarBackupPhotosMode;
+      final nowMs = invocation.namedArguments[#nowMs] as int;
+      createRstarCalls.add((
+        password: password,
+        dir: dir,
+        appVersion: appVersion,
+        photosMode: photosMode,
+        nowMs: nowMs,
+      ));
+      return Future<RstarBackupV5Dto>.value(
+        RstarBackupV5Dto(
           path: '$dir/rstar-test.rstar',
           name: 'rstar-test.rstar',
           sizeBytes: 128,
-          createdMs: 0,
+          createdMs: nowMs,
           photoCount: 0,
           encrypted: password != null,
           formatVersion: 5,
           ruleOverrideIncluded: true,
           ruleSubscriptionCount: 1,
+          photosMode: photosMode,
+          photoScope: RstarPhotoScope.detailsAndAvatars,
+          domains: const <RstarBackupDomain>[
+            RstarBackupDomain.ledger,
+            RstarBackupDomain.settings,
+            RstarBackupDomain.rules,
+            RstarBackupDomain.photos,
+          ],
+          settingsIncluded: true,
         ),
       );
+    }
+    if (name == #crateApiCreateRstarBackup) {
+      throw StateError('自动备份应走 v5 embedded 入口');
     }
     if (name == #crateApiRstarPackageEncrypted) {
       return Future<bool>.value(false);
@@ -174,10 +221,16 @@ void main() {
       _FakePasswordStore(statusValue: const BackupPasswordStatus(has: false)),
     );
     BackupService.debugStorageFreeBytes = (_) async => 1 << 40;
+    BackupService.debugAppVersion = () async => const AppVersion(
+      versionName: '2.5.1',
+      versionCode: 20501,
+      packageName: 'com.rstar.app',
+    );
   });
 
   tearDown(() {
     BackupService.debugStorageFreeBytes = null;
+    BackupService.debugAppVersion = null;
     BackupPasswords.replaceForTest(previousStore);
     replaceOpenerForTest(previousOpener);
     replaceDirectoryProviderForTest(previousDirProvider);
@@ -231,7 +284,7 @@ void main() {
     expect(backupDir.listSync().whereType<File>(), isEmpty);
   });
 
-  test('有已存口令：自动备份生成 v3 并清错误、推进成功时间', () async {
+  test('有已存口令：自动备份生成 v5 embedded 并清错误、推进成功时间', () async {
     BackupPasswords.replaceForTest(
       _FakePasswordStore(
         statusValue: const BackupPasswordStatus(has: true),
@@ -247,6 +300,15 @@ void main() {
     expect(api.createRstarCalls, hasLength(1));
     expect(api.createRstarCalls.single.password, 'password123');
     expect(api.createRstarCalls.single.dir, backupDir.path);
+    expect(
+      api.createRstarCalls.single.photosMode,
+      RstarBackupPhotosMode.embedded,
+    );
+    expect(api.createRstarCalls.single.appVersion, '2.5.1');
+    expect(api.createRstarCalls.single.nowMs, greaterThan(1000));
+    expect(api.estimateCalls, <RstarBackupPhotosMode>[
+      RstarBackupPhotosMode.embedded,
+    ]);
     expect(api.configs[kBackupLastErrorKey], '');
     final lastMs = int.parse(api.configs[kBackupLastMsKey]!);
     expect(lastMs, greaterThan(1000));
@@ -272,14 +334,32 @@ void main() {
     expect(backupDir.listSync().whereType<File>(), isEmpty);
   });
 
-  test('createRstarNow 透传口令（null=v4 / 非空=v3）', () async {
+  test('createRstarNow 透传口令（null=明文 / 非空=加密）并带真实版本/embedded', () async {
     await BackupService.createRstarNow();
     await BackupService.createRstarNow(password: 'password123');
     expect(api.createRstarCalls.map((c) => c.password).toList(), <String?>[
       null,
       'password123',
     ]);
+    expect(
+      api.createRstarCalls.map((c) => c.photosMode).toList(),
+      <RstarBackupPhotosMode>[
+        RstarBackupPhotosMode.embedded,
+        RstarBackupPhotosMode.embedded,
+      ],
+    );
+    expect(api.createRstarCalls.map((c) => c.appVersion).toList(), <String>[
+      '2.5.1',
+      '2.5.1',
+    ]);
+    expect(api.createRstarCalls.every((c) => c.nowMs > 0), isTrue);
     expect(api.configs[kBackupLastErrorKey], '');
+  });
+
+  test('createRstarNow appVersion 读取失败回退 unknown', () async {
+    BackupService.debugAppVersion = () async => throw StateError('no platform');
+    await BackupService.createRstarNow();
+    expect(api.createRstarCalls.single.appVersion, 'unknown');
   });
 
   test('createRstarNow 空间不足：写包前失败，不生成包也不写成功状态', () async {

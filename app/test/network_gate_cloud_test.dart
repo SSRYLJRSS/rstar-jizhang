@@ -61,11 +61,18 @@ class _FakeCloudApi implements RustLibApi {
   int createBackupCalls = 0;
   void Function(String key)? onGetConfig;
   void Function(String key)? onSetConfig;
+  final List<RstarBackupPhotosMode> estimateModes = <RstarBackupPhotosMode>[];
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
     final name = invocation.memberName;
-    if (name == #crateApiEstimateRstarBackup) {
+    if (name == #crateApiEstimateRstarBackup ||
+        name == #crateApiEstimateRstarBackupV5) {
+      if (name == #crateApiEstimateRstarBackupV5) {
+        estimateModes.add(
+          invocation.namedArguments[#photosMode] as RstarBackupPhotosMode,
+        );
+      }
       return Future<RstarBackupEstimateDto>.value(
         const RstarBackupEstimateDto(
           dbBytes: 1,
@@ -126,6 +133,38 @@ class _FakeCloudApi implements RustLibApi {
           formatVersion: 5,
           ruleOverrideIncluded: true,
           ruleSubscriptionCount: 0,
+        );
+      });
+    }
+    if (name == #crateApiCreateRstarBackupV5) {
+      createBackupCalls++;
+      final dir = invocation.namedArguments[#dir] as String;
+      final password = invocation.namedArguments[#password] as String?;
+      final photosMode =
+          invocation.namedArguments[#photosMode] as RstarBackupPhotosMode;
+      final nowMs = invocation.namedArguments[#nowMs] as int;
+      final path = '$dir/rstar-test.rstar';
+      return File(path).writeAsBytes(<int>[1, 2], flush: true).then((_) {
+        return RstarBackupV5Dto(
+          path: path,
+          name: 'rstar-test.rstar',
+          sizeBytes: 2,
+          createdMs: nowMs,
+          photoCount: 0,
+          encrypted: password != null,
+          formatVersion: 5,
+          ruleOverrideIncluded: true,
+          ruleSubscriptionCount: 0,
+          photosMode: photosMode,
+          photoScope: photosMode == RstarBackupPhotosMode.embedded
+              ? RstarPhotoScope.detailsAndAvatars
+              : RstarPhotoScope.detailsOnly,
+          domains: const <RstarBackupDomain>[
+            RstarBackupDomain.ledger,
+            RstarBackupDomain.settings,
+            RstarBackupDomain.rules,
+          ],
+          settingsIncluded: true,
         );
       });
     }
