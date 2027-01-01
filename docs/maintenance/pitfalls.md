@@ -318,9 +318,13 @@ bash scripts/check-rule-skill.sh
   壳首帧可见（记 `loadingVisible`）→ 再创建/复用 engine（冷启动用
   `ensureInitializationCompleteAsync` 或排在壳首帧后）→ 发 `open` → 首张真实面板
   raster 完成（`waitUntilFirstFrameRasterized`/`rasterFinish`，不依赖跨会话
-  `isFlutterUiDisplayed`）才上报 `interactive`。`open` 到 `interactive` 超时 3 秒，
-  engine 启动超时 3 秒，加载取消延迟 1.5 秒，关闭 ACK 0.5 秒，BACK ACK 1.5 秒，
-  命令接受 1 秒，照片结果 120 秒；阈值以 `RecordPanelState` 常量为唯一来源。
+  `isFlutterUiDisplayed`）才上报 `interactive`。加载/冷启动 engine 期间 overlay 根窗口
+  保持 `FLAG_NOT_FOCUSABLE`，engine 就绪或错误壳出现后才解除，避免主线程被 Flutter
+  engine 初始化占用时 WindowManager 等待 FocusEvent 超时触发 ANR；加载取消仍可触摸。
+  加载硬超时按 engine 启动/loader 就绪/构造/挂载/入口执行阶段重置，超时或用户取消仍走
+  错误壳/重试路径。`open` 到 `interactive` 超时 3 秒，加载取消延迟 1.5 秒，关闭 ACK
+  0.5 秒，BACK ACK 1.5 秒，命令接受 1 秒，照片结果 120 秒；阈值以
+  `RecordPanelState` 常量为唯一来源。
 - **释放与错误壳**：`gracefulClose`、`releaseUiPartial`、`hardRelease` 可重入且按级别
   只释放一次。`releaseUiPartial` 用于错误壳路径：移走 FlutterView/loading 壳，保留
   scrim、原生错误壳 root 与会话上下文，可重试或关闭；`hardRelease` 用于服务销毁/
@@ -343,9 +347,12 @@ bash scripts/check-rule-skill.sh
   `SOFT_INPUT_ADJUST_NOTHING`（含 API < 30，对齐 ADR-0094 决策 1）；API ≥ 30 走
   FlutterView metrics 单路，宿主不得在 `FlutterView` 上再挂 insets listener
   （API 30+ `TextInputPlugin` 自装 `ImeSyncDeferringInsetsCallback`）；API < 30 窗口
-  不缩小，宿主继续经 `computeImeBottomPx`（root `getWindowVisibleDisplayFrame`，根底减
-  `vframe.bottom`）下发 `insets{sessionId, imeBottomPx}` 单路；Dart 取
-  `max(viewInsets, hostInset/dpr)` 抬升，全 API 避免双扣。overlay 获焦时补发
+  不缩小，宿主经 `computeImeBottomPx` 下发 `insets{sessionId, imeBottomPx}` 单路：
+  优先用无障碍 `TYPE_INPUT_METHOD` 窗口与根窗口的垂直重叠（窗口 frame 为整屏时回退到
+  IME 无障碍节点树中下部的可见控件上沿，纯几何在 `RecordPanelImeInsets`），仅在确认
+  存在 IME 窗口时采纳 `rootWindowInsets.systemWindowInsetBottom`，再回退到
+  `getWindowVisibleDisplayFrame`；Dart 取 `max(viewInsets, hostInset/dpr)` 抬升，
+  全 API 避免双扣。overlay 获焦时补发
   `lifecycleChannel.appIsResumed()/aWindowIsFocused()` 并
   `restoreSurfaceProducers()`，否则 Dart 帧不刷新；BACK 第一次收 IME、第二次交给
   面板/路由。无 `PlatformPlugin` 时注册最小 `flutter/platform` 剪贴板通道

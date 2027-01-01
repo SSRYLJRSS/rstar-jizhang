@@ -19,6 +19,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
@@ -30,6 +31,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -69,7 +71,7 @@ object RecordPanelHost {
     private const val PROTOCOL = 1
     private const val PAYLOAD_VERSION = 2
     private const val DEBUG_ACTION = "com.cxincx.rstar.RECORD_PANEL_DEBUG"
-    private const val ENGINE_START_TIMEOUT_MS = 3_000L
+    private const val ENGINE_START_TIMEOUT_MS = 120_000L
     private const val HIDDEN_ENGINE_RELEASE_DELAY_MS = 5L * 60L * 1000L
 
     private val main = Handler(Looper.getMainLooper())
@@ -123,6 +125,7 @@ object RecordPanelHost {
     private var currentLang = "zh"
     private var currentErrorKind = RecordPanelState.ErrorKind.NONE
     private var lastSentImeBottomPx = 0
+    private var lastImeDiagAt = 0L
 
     private var photosById = LinkedHashMap<Long, PhotoEntry>()
     private var nextPhotoSeq = 0
@@ -518,7 +521,8 @@ object RecordPanelHost {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.BOTTOM
@@ -561,6 +565,7 @@ object RecordPanelHost {
         val service = serviceRef ?: return false
         val wm = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
         val params = windowParams ?: return false
+        setRootFocusable(shouldRootBeFocusable())
         return try {
             wm.addView(r, params)
             rootAttached = true
@@ -579,6 +584,37 @@ object RecordPanelHost {
             rootAttached = false
             false
         }
+    }
+
+    /**
+     * 加载/冷启动 engine 期间保持窗口不可获焦，避免主线程被 Flutter 初始化阻塞时
+     * WindowManager 派发的 FocusEvent 等待超时触发 ANR；engine 就绪或错误壳出现后再放开。
+     */
+    private fun setRootFocusable(focusable: Boolean) {
+        val params = windowParams ?: return
+        val flag = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        val wantNotFocusable = !focusable
+        val currentlyNotFocusable = (params.flags and flag) != 0
+        if (currentlyNotFocusable == wantNotFocusable) return
+        params.flags = if (wantNotFocusable) {
+            params.flags or flag
+        } else {
+            params.flags and flag.inv()
+        }
+        val r = root ?: return
+        if (!rootAttached) return
+        val wm = serviceRef?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        try {
+            wm.updateViewLayout(r, params)
+            if (focusable) r.requestApplyInsets()
+        } catch (t: Throwable) {
+            DiagLog.line(appContext, "panel focus update failed kind=${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun shouldRootBeFocusable(): Boolean {
+        if (state.getPhase() == RecordPanelState.Phase.ERROR_SHELL) return true
+        return engine != null && state.isEngineReady() && !state.isEngineUnhealthy()
     }
 
     private fun buildRootIfNeeded(service: RstarAccessibilityService): Boolean {
@@ -916,6 +952,7 @@ object RecordPanelHost {
         loadingShell?.visibility = View.GONE
         loadingCancel?.visibility = View.GONE
         renderErrorCopy(realKind)
+        setRootFocusable(true)
         focusErrorTitle()
         DiagLog.line(appContext, "panel error shell kind=$realKind update=$updateOnly")
     }
@@ -1175,6 +1212,9 @@ object RecordPanelHost {
             destroyEngine()
             state.resetEngine()
         }
+        setRootFocusable(false)
+        scheduleLoadingHardTimeout(sid)
+        DiagLog.line(appContext, "panel engine start session=$sid")
         try {
             val loader = FlutterInjector.instance().flutterLoader()
             loader.startInitialization(ctx)
@@ -1186,6 +1226,7 @@ object RecordPanelHost {
                     if (state.getSessionId() != sid || sessionToken != token) return@Runnable
                     if (!state.canStartEngine(sid)) return@Runnable
                     val app = appContext ?: return@Runnable
+                    scheduleLoadingHardTimeout(sid)
                     createFreshEngine(app, sid, token)
                 },
             )
@@ -1199,7 +1240,9 @@ object RecordPanelHost {
         if (!state.canStartEngine(sid)) return
         var newEngine: FlutterEngine? = null
         try {
+            scheduleLoadingHardTimeout(sid)
             val eng = FlutterEngine(ctx, null, false)
+            scheduleLoadingHardTimeout(sid)
             newEngine = eng
             engine = eng
             val recordChannel = MethodChannel(eng.dartExecutor.binaryMessenger, CHANNEL)
@@ -1224,6 +1267,7 @@ object RecordPanelHost {
             engineLifecycleListener = listener
             eng.addEngineLifecycleListener(listener)
             attachFlutterView(eng)
+            scheduleLoadingHardTimeout(sid)
             val attachFx = state.onEngineAttached(sid, true, nowMs())
             applyEffects(attachFx, token)
             eng.dartExecutor.executeDartEntrypoint(
@@ -1233,7 +1277,9 @@ object RecordPanelHost {
                     PANEL_ENTRYPOINT,
                 ),
             )
+            scheduleLoadingHardTimeout(sid)
             resumeEngine(force = true)
+            setRootFocusable(true)
             DiagLog.line(appContext, "panel engine created session=$sid")
         } catch (t: Throwable) {
             DiagLog.line(appContext, "panel engine create failed kind=${t.javaClass.simpleName}")
@@ -1244,6 +1290,7 @@ object RecordPanelHost {
 
     private fun attachWarmEngine(eng: FlutterEngine, sid: Long, token: String) {
         try {
+            setRootFocusable(true)
             attachFlutterView(eng)
             val attachFx = state.onEngineAttached(sid, false, nowMs())
             applyEffects(attachFx, token)
@@ -2548,6 +2595,10 @@ object RecordPanelHost {
         val r = root ?: return
         if (!rootAttached) return
         val px = computeImeBottomPx(r)
+        if (dbg("ime_diag") && SystemClock.uptimeMillis() - lastImeDiagAt >= 500L) {
+            lastImeDiagAt = SystemClock.uptimeMillis()
+            diagImeSources(r, px)
+        }
         if (!state.isOpenSent()) return
         val sid = state.getSessionId()
         if (sid == 0L) return
@@ -2556,17 +2607,191 @@ object RecordPanelHost {
         }
     }
 
-    private fun computeImeBottomPx(r: View): Int {
-        return try {
-            val loc = IntArray(2)
+    private fun diagImeSources(r: View, px: Int) {
+        val loc = IntArray(2)
+        val vframe = Rect()
+        val sysBottom = try {
             r.getLocationOnScreen(loc)
-            val vframe = Rect()
+            r.getWindowVisibleDisplayFrame(vframe)
+            r.rootWindowInsets?.systemWindowInsetBottom ?: -1
+        } catch (_: Throwable) {
+            -1
+        }
+        val sb = StringBuilder()
+        sb.append("panel ime diag loc=${loc[0]},${loc[1]} h=${r.height} ")
+        sb.append("vframe=${vframe.toShortString()} sysBottom=$sysBottom px=$px")
+        try {
+            val wins = serviceRef?.windows
+            if (wins != null) {
+                for (w in wins) {
+                    try {
+                        val b = Rect()
+                        w.getBoundsInScreen(b)
+                        sb.append(" win[type=${w.type} bounds=${b.toShortString()}")
+                        if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                            try {
+                                val node = w.root
+                                if (node != null) {
+                                    val rb = Rect()
+                                    node.getBoundsInScreen(rb)
+                                    sb.append(" root=${rb.toShortString()}")
+                                    try {
+                                        node.recycle()
+                                    } catch (_: Throwable) {
+                                        // 节点回收失败不影响诊断
+                                    }
+                                }
+                            } catch (_: Throwable) {
+                                // 个别窗口不可取根节点
+                            }
+                            try {
+                                val rootTop = loc[1]
+                                sb.append(" treeTop=${imeTreeTop(w, rootTop, rootTop + r.height)}")
+                            } catch (_: Throwable) {
+                                // 诊断遍历失败不影响主路径
+                            }
+                        }
+                        sb.append("]")
+                    } finally {
+                        recycleWindow(w)
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            sb.append(" winsErr=${t.javaClass.simpleName}")
+        }
+        DiagLog.line(appContext, sb.toString())
+    }
+
+    private fun computeImeBottomPx(r: View): Int {
+        if (Build.VERSION.SDK_INT >= 30) return 0
+        val loc = IntArray(2)
+        val vframe = Rect()
+        var legacy = 0
+        var insetBottom = 0
+        try {
+            r.getLocationOnScreen(loc)
             r.getWindowVisibleDisplayFrame(vframe)
             val bottom = if (vframe.bottom > 0) vframe.bottom else r.height
-            maxOf(0, (loc[1] + r.height) - bottom)
+            legacy = maxOf(0, (loc[1] + r.height) - bottom)
+            insetBottom = r.rootWindowInsets?.systemWindowInsetBottom ?: 0
+        } catch (_: Throwable) {
+            // 读取失败时保底 0，由 Dart 侧按剩余高度降级。
+        }
+        val phase = state.getPhase()
+        if (phase != RecordPanelState.Phase.INTERACTIVE &&
+            phase != RecordPanelState.Phase.SUBMITTING
+        ) {
+            return legacy
+        }
+        // API < 30 且窗口 ADJUST_NOTHING 时可见帧不随 IME 收缩；
+        // 无障碍服务枚举 TYPE_INPUT_METHOD 窗口/节点几何，用其与根窗口重叠高度作为抬升量。
+        val rootTop = loc[1]
+        val rootBottom = rootTop + r.height
+        val fromWindows = try {
+            imeBottomFromAccessibility(rootTop, rootBottom, insetBottom)
         } catch (_: Throwable) {
             0
         }
+        return maxOf(legacy, fromWindows)
+    }
+
+    private fun imeBottomFromAccessibility(
+        rootTop: Int,
+        rootBottom: Int,
+        insetBottom: Int,
+    ): Int {
+        val service = serviceRef ?: return 0
+        val wins = service.windows ?: return 0
+        var best = 0
+        for (w in wins) {
+            try {
+                if (w.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+                // 仅在确认存在 IME 窗口时采纳 rootWindowInsets，避免把导航栏底 inset 当键盘。
+                if (insetBottom > best) best = insetBottom
+                val b = Rect()
+                w.getBoundsInScreen(b)
+                val usable = RecordPanelImeInsets.isUsableImeBounds(rootTop, rootBottom, b.top, b.bottom)
+                if (usable) {
+                    val px = RecordPanelImeInsets.overlapBottomPx(rootTop, rootBottom, b.top, b.bottom)
+                    if (px > best) best = px
+                }
+                if (best <= 0) {
+                    val top = imeTreeTop(w, rootTop, rootBottom)
+                    if (top >= 0) {
+                        val px = RecordPanelImeInsets.overlapBottomPx(rootTop, rootBottom, top, b.bottom)
+                        if (px > best) best = px
+                    }
+                }
+            } finally {
+                recycleWindow(w)
+            }
+        }
+        return best
+    }
+
+    @Suppress("DEPRECATION")
+    private fun recycleWindow(w: AccessibilityWindowInfo?) {
+        if (w == null) return
+        try {
+            w.recycle()
+        } catch (_: Throwable) {
+            // 已回收或平台不支持时忽略
+        }
+    }
+
+    private fun imeTreeTop(w: AccessibilityWindowInfo, rootTop: Int, rootBottom: Int): Int {
+        val rootNode = try {
+            w.root
+        } catch (_: Throwable) {
+            null
+        } ?: return -1
+        val tops = ArrayList<Int>()
+        val bottoms = ArrayList<Int>()
+        val queue = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(rootNode)
+        var visited = 0
+        val maxNodes = 160
+        while (queue.isNotEmpty() && visited < maxNodes) {
+            val node = queue.removeFirst()
+            visited += 1
+            try {
+                if (node.isVisibleToUser) {
+                    val bounds = Rect()
+                    node.getBoundsInScreen(bounds)
+                    if (bounds.width() > 0 && bounds.height() > 0) {
+                        tops.add(bounds.top)
+                        bottoms.add(bounds.bottom)
+                    }
+                }
+                val count = node.childCount
+                for (i in 0 until count) {
+                    if (visited + queue.size >= maxNodes) break
+                    val child = try {
+                        node.getChild(i)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (child != null) queue.add(child)
+                }
+            } finally {
+                try {
+                    node.recycle()
+                } catch (_: Throwable) {
+                    // 回收失败不影响结果
+                }
+            }
+        }
+        while (queue.isNotEmpty()) {
+            try {
+                queue.removeFirst().recycle()
+            } catch (_: Throwable) {
+                // 回收失败不影响结果
+            }
+        }
+        val topArr = IntArray(tops.size) { tops[it] }
+        val bottomArr = IntArray(bottoms.size) { bottoms[it] }
+        return RecordPanelImeInsets.keyboardTopFromNodes(rootTop, rootBottom, topArr, bottomArr)
     }
 
     private fun sendImeInset(sessionId: Long, px: Int) {
@@ -2681,6 +2906,9 @@ object RecordPanelHost {
 
     private fun scheduleLoadingHardTimeout(sessionId: Long) {
         cancelLoadingHardTimeout()
+        if (state.getSessionId() != sessionId) return
+        if (state.getPhase() != RecordPanelState.Phase.LOADING) return
+        if (state.isOpenSent()) return
         val r = Runnable {
             loadingHardTimeoutRunnable = null
             if (state.getSessionId() != sessionId) return@Runnable
