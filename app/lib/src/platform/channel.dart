@@ -1231,6 +1231,21 @@ class PlatformChannel {
     }
   }
 
+  /// 当前活动网络是否为非计费 Wi-Fi（自动云备份/照片同步网络门控）。
+  ///
+  /// 原生只在 Android 提供；无活动网络、非 Wi-Fi、计费网络、低版本、平台
+  /// 不可用或读取异常均返回 false，不向上抛异常。
+  static Future<bool> isUnmeteredWifi() async {
+    if (!_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>('isUnmeteredWifi') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 应用版本信息（RP-34）：版本名/versionCode 由原生 PackageManager 提供，
   /// 不在 Dart 硬编码第二份；读取失败返回 null（关于页显示未知）。
   static Future<AppVersion?> appVersion() async {

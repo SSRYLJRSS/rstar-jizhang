@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
+import 'package:rstar_flutter/src/backup_settings.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
 import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
@@ -149,6 +150,13 @@ class _FakePasswordStore implements BackupPasswordStore {
   }
 }
 
+String _uploadNameFor(_FakeConfigApi api) => buildRstarBackupFileName(
+  deviceName: 'Test-Phone',
+  installId: 'a1b2',
+  nowMs: api.rstarCalls.single.nowMs,
+  auto: false,
+);
+
 class _FakeConfigApi implements RustLibApi {
   _FakeConfigApi(this.values);
 
@@ -160,6 +168,8 @@ class _FakeConfigApi implements RustLibApi {
       String appVersion,
       RstarBackupPhotosMode photosMode,
       int nowMs,
+      String? deviceName,
+      String? installId,
     })
   >
   rstarCalls =
@@ -170,6 +180,8 @@ class _FakeConfigApi implements RustLibApi {
           String appVersion,
           RstarBackupPhotosMode photosMode,
           int nowMs,
+          String? deviceName,
+          String? installId,
         })
       >[];
   final List<RstarBackupPhotosMode> estimateCalls = <RstarBackupPhotosMode>[];
@@ -222,12 +234,16 @@ class _FakeConfigApi implements RustLibApi {
       final photosMode =
           invocation.namedArguments[#photosMode] as RstarBackupPhotosMode;
       final nowMs = invocation.namedArguments[#nowMs] as int;
+      final deviceName = invocation.namedArguments[#deviceName] as String?;
+      final installId = invocation.namedArguments[#installId] as String?;
       rstarCalls.add((
         dir: dir,
         password: password,
         appVersion: appVersion,
         photosMode: photosMode,
         nowMs: nowMs,
+        deviceName: deviceName,
+        installId: installId,
       ));
       final path = '$dir/$_tempRstarName';
       return File(path)
@@ -373,6 +389,8 @@ void main() {
       kAlipanDriveId: 'drive',
       kAlipanFolderId: 'folder',
       kAlipanKeep: '5',
+      kBackupDeviceNameKey: 'Test Phone',
+      kBackupInstallIdKey: 'a1b2',
     };
     api = _FakeConfigApi(configs);
     RustLib.initMock(api: api);
@@ -410,8 +428,9 @@ void main() {
 
   test('已存口令：临时 v5 external_sync 加密生成并只上传到 v5，无 .db、临时目录已清理', () async {
     final outcome = await BackupService.uploadLatest();
+    final expectedName = _uploadNameFor(api);
 
-    expect(outcome.rstarName, _tempRstarName);
+    expect(outcome.rstarName, expectedName);
     expect(api.createBackupCalls, 0);
     expect(api.legacyRstarCalls, 0);
     expect(api.rstarCalls, hasLength(1));
@@ -423,14 +442,16 @@ void main() {
     );
     expect(api.rstarCalls.single.appVersion, '2.5.1');
     expect(api.rstarCalls.single.nowMs, greaterThan(0));
+    expect(api.rstarCalls.single.deviceName, 'Test-Phone');
+    expect(api.rstarCalls.single.installId, 'a1b2');
     expect(api.estimateCalls, <RstarBackupPhotosMode>[
       RstarBackupPhotosMode.externalSync,
     ]);
-    expect(transport.created, <String>[_tempRstarName]);
+    expect(transport.created, <String>[expectedName]);
     expect(transport.fileCreates.single.parent, 'v5-folder');
     expect(transport.created.where((n) => n.endsWith('.db')), isEmpty);
     expect(leftoverUploadDirs(), isEmpty);
-    expect(configs[kAlipanLastUploadNameKey], _tempRstarName);
+    expect(configs[kAlipanLastUploadNameKey], expectedName);
     expect(configs[kAlipanLastUploadMsKey], isNotEmpty);
   });
 
@@ -465,18 +486,21 @@ void main() {
     configs[kCloudPlainUploadAckKey] = '1';
 
     final outcome = await BackupService.uploadLatest();
+    final expectedName = _uploadNameFor(api);
 
-    expect(outcome.rstarName, _tempRstarName);
+    expect(outcome.rstarName, expectedName);
     expect(api.rstarCalls.single.password, isNull);
     expect(
       api.rstarCalls.single.photosMode,
       RstarBackupPhotosMode.externalSync,
     );
     expect(api.rstarCalls.single.appVersion, '2.5.1');
+    expect(api.rstarCalls.single.deviceName, 'Test-Phone');
+    expect(api.rstarCalls.single.installId, 'a1b2');
     expect(api.estimateCalls, <RstarBackupPhotosMode>[
       RstarBackupPhotosMode.externalSync,
     ]);
-    expect(transport.created, <String>[_tempRstarName]);
+    expect(transport.created, <String>[expectedName]);
     expect(transport.fileCreates.single.parent, 'v5-folder');
     expect(leftoverUploadDirs(), isEmpty);
   });
@@ -539,11 +563,12 @@ void main() {
     configs[kCloudIncludeBundleKey] = '1';
 
     final outcome = await BackupService.uploadLatest();
+    final expectedName = _uploadNameFor(api);
 
-    expect(outcome.rstarName, _tempRstarName);
+    expect(outcome.rstarName, expectedName);
     expect(api.rstarCalls, hasLength(1));
     expect(api.rstarCalls.single.dir, isNot(startsWith(backupDir.path)));
-    expect(transport.created, <String>[_tempRstarName]);
+    expect(transport.created, <String>[expectedName]);
     expect(transport.created, isNot(contains(localName)));
     expect(File('${backupDir.path}/$localName').existsSync(), isTrue);
   });
@@ -552,8 +577,9 @@ void main() {
     transport.v5Exists = false;
 
     final outcome = await BackupService.uploadLatest();
+    final expectedName = _uploadNameFor(api);
 
-    expect(outcome.rstarName, _tempRstarName);
+    expect(outcome.rstarName, expectedName);
     expect(transport.folderCreates, hasLength(1));
     expect(transport.folderCreates.single.name, kAlipanV5FolderName);
     expect(transport.folderCreates.single.parent, 'folder');

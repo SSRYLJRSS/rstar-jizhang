@@ -9,6 +9,8 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
@@ -23,6 +25,7 @@ import androidx.core.content.FileProvider
 import com.cxincx.rstar.AppVersion
 import com.cxincx.rstar.DevCaptureBridge
 import com.cxincx.rstar.RstarAccessibilityService
+import com.cxincx.rstar.WifiNetworkGate
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -314,6 +317,8 @@ class MainActivity : FlutterActivity() {
                     "deviceLabel" -> result.success(
                         (Build.MANUFACTURER + " " + Build.MODEL).trim()
                     )
+                    // B3b：仅当前活动网络为非计费 Wi-Fi 时允许自动云备份/照片同步。
+                    "isUnmeteredWifi" -> result.success(isUnmeteredWifi())
                     // RP-34：关于页版本号唯一来源是 PackageManager，不在 Dart 硬编码。
                     "appVersion" -> {
                         try {
@@ -616,6 +621,25 @@ class MainActivity : FlutterActivity() {
             }
         }
         return false
+    }
+
+    /** 仅当前活动网络为非计费 Wi-Fi 时返回 true；无网络、低版本或异常返回 false。 */
+    private fun isUnmeteredWifi(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            WifiNetworkGate.isUnmetered(
+                Build.VERSION.SDK_INT,
+                true,
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            )
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /** ADR-0059：通知监听是否已授权（系统“通知使用权限”）。 */

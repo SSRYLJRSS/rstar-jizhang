@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
+import 'package:rstar_flutter/src/backup_settings.dart';
 import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
 import 'package:rstar_flutter/src/cloud/recovery_coordinator.dart';
 import 'package:rstar_flutter/src/db.dart';
@@ -73,6 +74,8 @@ class _FakeAutoApi implements RustLibApi {
       String appVersion,
       RstarBackupPhotosMode photosMode,
       int nowMs,
+      String? deviceName,
+      String? installId,
     })
   >
   createRstarCalls =
@@ -83,6 +86,8 @@ class _FakeAutoApi implements RustLibApi {
           String appVersion,
           RstarBackupPhotosMode photosMode,
           int nowMs,
+          String? deviceName,
+          String? installId,
         })
       >[];
   final List<RstarBackupPhotosMode> estimateCalls = <RstarBackupPhotosMode>[];
@@ -125,12 +130,16 @@ class _FakeAutoApi implements RustLibApi {
       final photosMode =
           invocation.namedArguments[#photosMode] as RstarBackupPhotosMode;
       final nowMs = invocation.namedArguments[#nowMs] as int;
+      final deviceName = invocation.namedArguments[#deviceName] as String?;
+      final installId = invocation.namedArguments[#installId] as String?;
       createRstarCalls.add((
         password: password,
         dir: dir,
         appVersion: appVersion,
         photosMode: photosMode,
         nowMs: nowMs,
+        deviceName: deviceName,
+        installId: installId,
       ));
       return Future<RstarBackupV5Dto>.value(
         RstarBackupV5Dto(
@@ -353,6 +362,12 @@ void main() {
       '2.5.1',
     ]);
     expect(api.createRstarCalls.every((c) => c.nowMs > 0), isTrue);
+    final installId = api.createRstarCalls.first.installId;
+    expect(api.createRstarCalls.first.deviceName, 'phone');
+    expect(isValidInstall4(installId!), isTrue);
+    expect(api.createRstarCalls.last.deviceName, 'phone');
+    expect(api.createRstarCalls.last.installId, installId);
+    expect(api.configs[kBackupInstallIdKey], installId);
     expect(api.configs[kBackupLastErrorKey], '');
   });
 

@@ -540,4 +540,30 @@ void main() {
     expect(long, '${'x' * 500}...');
     expect(diagErrorSummary(Exception('boom')), contains('boom'));
   });
+
+  test('isUnmeteredWifi 透传布尔值，异常/缺通道回退 false', () async {
+    PlatformChannel.debugForceNative = true;
+    addTearDown(() => PlatformChannel.debugForceNative = null);
+    final binaryMessenger = messenger();
+    var calls = 0;
+    Object? next = true;
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (call.method != 'isUnmeteredWifi') return null;
+      calls++;
+      final value = next;
+      if (value is Exception) throw value;
+      return value;
+    });
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    expect(await PlatformChannel.isUnmeteredWifi(), isTrue);
+    next = false;
+    expect(await PlatformChannel.isUnmeteredWifi(), isFalse);
+    next = PlatformException(code: 'denied');
+    expect(await PlatformChannel.isUnmeteredWifi(), isFalse);
+    expect(calls, 3);
+
+    binaryMessenger.setMockMethodCallHandler(channel, null);
+    expect(await PlatformChannel.isUnmeteredWifi(), isFalse);
+  });
 }

@@ -6991,8 +6991,10 @@ pub fn create_rstar_backup(
     crate::api_impl::backup::create_rstar_backup(dir, password, now_ms)
 }
 
-/// 创建 `.rstar` v5 备份（指定真实 `app_version` 与照片模式）。
+/// 创建 `.rstar` v5 备份（指定真实 `app_version`、照片模式与可选设备身份）。
 ///
+/// `device_name`/`install_id` 为 null 时 manifest 写 null；非 null 时必须非空
+/// 且分别 ≤256/≤128 UTF-8 字节。旧 `create_rstar_backup` 包装继续写 null。
 /// 从读库/照片/受管规则到写包成功或失败返回全程持恢复门读锁。
 pub fn create_rstar_backup_v5(
     dir: String,
@@ -7000,8 +7002,18 @@ pub fn create_rstar_backup_v5(
     now_ms: i64,
     app_version: String,
     photos_mode: RstarBackupPhotosMode,
+    device_name: Option<String>,
+    install_id: Option<String>,
 ) -> Result<RstarBackupV5Dto, BridgeError> {
-    crate::api_impl::backup::create_rstar_backup_v5(dir, password, now_ms, app_version, photos_mode)
+    crate::api_impl::backup::create_rstar_backup_v5(
+        dir,
+        password,
+        now_ms,
+        app_version,
+        photos_mode,
+        device_name,
+        install_id,
+    )
 }
 
 /// 估算下一次 `.rstar` 备份的磁盘空间需求（字节）；不读照片内容、不写盘。
@@ -26105,6 +26117,8 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             1_700_000_100_000,
             "1.2.3".into(),
             RstarBackupPhotosMode::Embedded,
+            None,
+            None,
         )
         .unwrap();
         assert_eq!(emb.format_version, 5);
@@ -26181,6 +26195,8 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             1_700_000_100_001,
             String::new(),
             RstarBackupPhotosMode::Embedded,
+            None,
+            None,
         )
         .unwrap_err();
         assert!(
@@ -26195,6 +26211,8 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             1_700_000_100_002,
             "1.2.3".into(),
             RstarBackupPhotosMode::ExternalSync,
+            None,
+            None,
         )
         .unwrap();
         assert_eq!(ext.format_version, 5);
@@ -26252,6 +26270,56 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     }
 
     #[test]
+    fn rstar_bridge_v5_writes_identity_and_rejects_empty_values() {
+        let root = unique_temp_dir("b3b-identity");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let backups = root.join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        let backups_s = backups.to_string_lossy().to_string();
+
+        let dto = create_rstar_backup_v5(
+            backups_s.clone(),
+            None,
+            1_700_000_200_000,
+            "2.5.1".into(),
+            RstarBackupPhotosMode::Embedded,
+            Some("Xiaomi-13-Pro".into()),
+            Some("a1b2".into()),
+        )
+        .unwrap();
+        let preview = inspect_rstar_backup(dto.path, None, wall_clock_ms()).unwrap();
+        assert_eq!(preview.device_name.as_deref(), Some("Xiaomi-13-Pro"));
+        assert_eq!(preview.install_id.as_deref(), Some("a1b2"));
+        cancel_rstar_restore(preview.ticket).unwrap();
+
+        let bad = create_rstar_backup_v5(
+            backups_s.clone(),
+            None,
+            1_700_000_200_001,
+            "2.5.1".into(),
+            RstarBackupPhotosMode::Embedded,
+            Some(String::new()),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            bad.message.starts_with("invalid_manifest"),
+            "{}",
+            bad.message
+        );
+
+        let legacy = create_rstar_backup(backups_s, None, 1_700_000_200_002).unwrap();
+        let legacy_preview = inspect_rstar_backup(legacy.path, None, wall_clock_ms()).unwrap();
+        assert!(legacy_preview.device_name.is_none());
+        assert!(legacy_preview.install_id.is_none());
+        cancel_rstar_restore(legacy_preview.ticket).unwrap();
+    }
+
+    #[test]
     fn rstar_bridge_v5_settings_rules_selection_and_invalid_domains() {
         let root = unique_temp_dir("b5-select-sr");
         let live = root.join("live");
@@ -26296,6 +26364,8 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             1_700_000_100_000,
             "1.2.3".into(),
             RstarBackupPhotosMode::Embedded,
+            None,
+            None,
         )
         .unwrap();
         assert!(pkg.rule_override_included);
@@ -26507,6 +26577,8 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             1_700_000_100_000,
             "1.2.3".into(),
             RstarBackupPhotosMode::Embedded,
+            None,
+            None,
         )
         .unwrap();
         assert_eq!(pkg.photo_count, 2);
@@ -26847,6 +26919,8 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             1_700_000_100_000,
             "1.2.3".into(),
             RstarBackupPhotosMode::ExternalSync,
+            None,
+            None,
         )
         .unwrap();
         assert_eq!(pkg.photo_count, 0);

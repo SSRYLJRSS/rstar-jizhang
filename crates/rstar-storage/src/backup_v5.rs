@@ -254,9 +254,9 @@ pub struct V5Manifest {
     pub created_ms: i64,
     /// App 版本（非空 ≤128 UTF-8 字节；未知回退 `"unknown"`）
     pub app_version: String,
-    /// 设备名（可空；B2 写 null）
+    /// 设备名（可空；旧入口写 null，新入口写真实值）
     pub device_name: Option<String>,
-    /// 安装标识（可空；B2 写 null）
+    /// 安装标识（可空；旧入口写 null，新入口写真实值）
     pub install_id: Option<String>,
     /// 账本 schema 版本（唯一取 `PRAGMA user_version`）
     pub schema_version: i64,
@@ -624,6 +624,9 @@ pub fn parse_v5_manifest(text: &str) -> Result<V5Manifest, StorageError> {
     let device_name = match field("device_name")? {
         strict_json::Value::Null => None,
         strict_json::Value::Str(name) => {
+            if name.is_empty() {
+                return Err(invalid_manifest("device_name 非空"));
+            }
             if name.len() > MAX_DEVICE_NAME_BYTES {
                 return Err(invalid_manifest("device_name 超长"));
             }
@@ -634,6 +637,9 @@ pub fn parse_v5_manifest(text: &str) -> Result<V5Manifest, StorageError> {
     let install_id = match field("install_id")? {
         strict_json::Value::Null => None,
         strict_json::Value::Str(id) => {
+            if id.is_empty() {
+                return Err(invalid_manifest("install_id 非空"));
+            }
             if id.len() > MAX_INSTALL_ID_BYTES {
                 return Err(invalid_manifest("install_id 超长"));
             }
@@ -997,12 +1003,13 @@ fn parse_rule_subscription_entry(value: &strict_json::Value) -> Result<V5FileEnt
 // 写包
 // ---------------------------------------------------------------------------
 
-/// 写 v5 `.rstar` 包（B2 固定写 ledger/settings/rules/photos 四域与 null 身份字段）。
+/// 写 v5 `.rstar` 包（固定写 ledger/settings/rules/photos 四域）。
 ///
 /// `password=Some` 生成全 AES-256 包，`None` 生成全明文包；`app_version` 非空
 /// 且 ≤128 UTF-8 字节；`external_sync` 忽略 `photos` 输入、照片数组为空、
 /// `photo_key_set_sha256` 仅取明细引用键；`embedded` 必须覆盖账本全部明细与
-/// 头像引用，缺一返回 `backup_photo_missing`。
+/// 头像引用，缺一返回 `backup_photo_missing`。兼容入口保持 `device_name`/
+/// `install_id` 写 null，新调用方使用 [`write_v5_package_with_identity`]。
 #[allow(clippy::too_many_arguments)]
 pub fn write_v5_package(
     source_db: &Path,
@@ -1014,6 +1021,37 @@ pub fn write_v5_package(
     app_version: &str,
     photos_mode: V5PhotosMode,
 ) -> Result<V5WrittenPackage, StorageError> {
+    write_v5_package_with_identity(
+        source_db,
+        photos,
+        rules,
+        out,
+        password,
+        created_ms,
+        app_version,
+        photos_mode,
+        None,
+        None,
+    )
+}
+
+/// 写 v5 `.rstar` 包并写入可选设备身份。
+///
+/// `device_name`/`install_id` 为 `None` 时 manifest 写 null；为 `Some` 时必须
+/// 非空且分别不超过 256/128 UTF-8 字节。其余约束同 [`write_v5_package`]。
+#[allow(clippy::too_many_arguments)]
+pub fn write_v5_package_with_identity(
+    source_db: &Path,
+    photos: &[PhotoInput],
+    rules: &RuleInput,
+    out: &Path,
+    password: Option<&str>,
+    created_ms: i64,
+    app_version: &str,
+    photos_mode: V5PhotosMode,
+    device_name: Option<&str>,
+    install_id: Option<&str>,
+) -> Result<V5WrittenPackage, StorageError> {
     let (written, _diagnostics) = write_v5_package_inner(
         source_db,
         photos,
@@ -1023,6 +1061,8 @@ pub fn write_v5_package(
         created_ms,
         app_version,
         photos_mode,
+        device_name,
+        install_id,
     )?;
     Ok(written)
 }
@@ -1038,12 +1078,30 @@ pub(crate) fn write_v5_package_inner(
     created_ms: i64,
     app_version: &str,
     photos_mode: V5PhotosMode,
+    device_name: Option<&str>,
+    install_id: Option<&str>,
 ) -> Result<(V5WrittenPackage, Vec<String>), StorageError> {
     if created_ms < 0 {
         return Err(invalid_manifest("created_ms 不能为负"));
     }
     if app_version.is_empty() || app_version.len() > MAX_APP_VERSION_BYTES {
         return Err(invalid_manifest("app_version 非空且 ≤128 字节"));
+    }
+    if let Some(name) = device_name {
+        if name.is_empty() {
+            return Err(invalid_manifest("device_name 非空"));
+        }
+        if name.len() > MAX_DEVICE_NAME_BYTES {
+            return Err(invalid_manifest("device_name 超长"));
+        }
+    }
+    if let Some(id) = install_id {
+        if id.is_empty() {
+            return Err(invalid_manifest("install_id 非空"));
+        }
+        if id.len() > MAX_INSTALL_ID_BYTES {
+            return Err(invalid_manifest("install_id 超长"));
+        }
     }
     if let Some(password) = password {
         validate_password(password)?;
@@ -1240,8 +1298,8 @@ pub(crate) fn write_v5_package_inner(
             encrypted: password.is_some(),
             created_ms,
             app_version: app_version.to_string(),
-            device_name: None,
-            install_id: None,
+            device_name: device_name.map(str::to_string),
+            install_id: install_id.map(str::to_string),
             schema_version: summary.schema_version,
             domains: V5Domain::ALL.to_vec(),
             photos_mode,
@@ -3684,6 +3742,87 @@ mod tests {
             assert!(!outside.join("a.jpg").exists());
             let _ = fs::remove_dir(&link);
             let _ = fs::remove_file(&link);
+        }
+        let _ = fs::remove_dir_all(&fx.dir);
+    }
+
+    #[test]
+    fn identity_fields_write_real_values_and_reject_empty_or_overlong() {
+        let fx = build_fixture("identity");
+        let (_, base_manifest) = write_plain_embedded(&fx, "plain-identity-base.rstar");
+        let base = manifest_to_text(&base_manifest);
+        reject_text(
+            &mutated(&base, "\"device_name\":null", "\"device_name\":\"\""),
+            "invalid_manifest",
+        );
+        reject_text(
+            &mutated(&base, "\"install_id\":null", "\"install_id\":\"\""),
+            "invalid_manifest",
+        );
+        let mut too_long_name = base_manifest.clone();
+        too_long_name.device_name = Some("d".repeat(257));
+        reject_manifest(&too_long_name, "invalid_manifest");
+        let mut too_long_id = base_manifest.clone();
+        too_long_id.install_id = Some("i".repeat(129));
+        reject_manifest(&too_long_id, "invalid_manifest");
+
+        let out = fx.dir.join("identity-real.rstar");
+        let written = write_v5_package_with_identity(
+            &fx.db,
+            &fx.photos,
+            &fx.rules,
+            &out,
+            None,
+            CREATED_MS,
+            APP_VERSION,
+            V5PhotosMode::Embedded,
+            Some("Xiaomi-13-Pro"),
+            Some("a1b2"),
+        )
+        .unwrap();
+        assert_eq!(
+            written.manifest.device_name.as_deref(),
+            Some("Xiaomi-13-Pro")
+        );
+        assert_eq!(written.manifest.install_id.as_deref(), Some("a1b2"));
+        let text = manifest_to_text(&written.manifest);
+        assert!(text.contains("\"device_name\":\"Xiaomi-13-Pro\""));
+        assert!(text.contains("\"install_id\":\"a1b2\""));
+        let verified = verify_v5_package(&out, None).unwrap();
+        assert_eq!(verified, written.manifest);
+        let extracted_db = fx.dir.join("identity-real.db");
+        let extracted = extract_v5_database(&out, None, &extracted_db).unwrap();
+        assert_eq!(extracted, written.manifest);
+
+        let long_name = "d".repeat(257);
+        let long_id = "i".repeat(129);
+        for (bad_name, bad_id) in [
+            (Some(""), None),
+            (Some(long_name.as_str()), None),
+            (None, Some("")),
+            (None, Some(long_id.as_str())),
+        ] {
+            let bad_out = fx.dir.join(format!(
+                "identity-bad-{}-{}.rstar",
+                bad_name.map(str::len).unwrap_or(0),
+                bad_id.map(str::len).unwrap_or(0)
+            ));
+            assert_code(
+                write_v5_package_with_identity(
+                    &fx.db,
+                    &fx.photos,
+                    &fx.rules,
+                    &bad_out,
+                    None,
+                    CREATED_MS,
+                    APP_VERSION,
+                    V5PhotosMode::Embedded,
+                    bad_name,
+                    bad_id,
+                ),
+                "invalid_manifest",
+            );
+            assert!(!bad_out.exists());
         }
         let _ = fs::remove_dir_all(&fx.dir);
     }

@@ -1027,8 +1027,10 @@ Future<RstarBackupDto> createRstarBackup({
   nowMs: nowMs,
 );
 
-/// 创建 `.rstar` v5 备份（指定真实 `app_version` 与照片模式）。
+/// 创建 `.rstar` v5 备份（指定真实 `app_version`、照片模式与可选设备身份）。
 ///
+/// `device_name`/`install_id` 为 null 时 manifest 写 null；非 null 时必须非空
+/// 且分别 ≤256/≤128 UTF-8 字节。旧 `create_rstar_backup` 包装继续写 null。
 /// 从读库/照片/受管规则到写包成功或失败返回全程持恢复门读锁。
 Future<RstarBackupV5Dto> createRstarBackupV5({
   required String dir,
@@ -1036,12 +1038,16 @@ Future<RstarBackupV5Dto> createRstarBackupV5({
   required PlatformInt64 nowMs,
   required String appVersion,
   required RstarBackupPhotosMode photosMode,
+  String? deviceName,
+  String? installId,
 }) => RustLib.instance.api.crateApiCreateRstarBackupV5(
   dir: dir,
   password: password,
   nowMs: nowMs,
   appVersion: appVersion,
   photosMode: photosMode,
+  deviceName: deviceName,
+  installId: installId,
 );
 
 /// 估算下一次 `.rstar` 备份的磁盘空间需求（字节）；不读照片内容、不写盘。

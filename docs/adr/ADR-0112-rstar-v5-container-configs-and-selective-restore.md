@@ -1,6 +1,6 @@
 # ADR-0112：`.rstar` v5 分域容器、`configs` 三分类与选域恢复
 
-- 状态：已接受 / 生效（B2 契约经两轮评审与 r4 双 APPROVE；第 ① 步 ADR 落盘，代码实施按五步交付推进）
+- 状态：已接受 / 生效（B2 契约经两轮评审与 r4 双 APPROVE；B3b 参数化写入真实设备身份，仍为 v5 格式）
 - 相关：[ADR-0030](ADR-0030-validated-backup-restore.md)、[ADR-0040](ADR-0040-rstar-backup-container.md)、[ADR-0042](ADR-0042-bundle-restore-generations.md)、[ADR-0050](ADR-0050-rstar-optional-encryption.md)、[ADR-0068](ADR-0068-cloud-photo-incremental-backup.md)、[ADR-0070](ADR-0070-backup-password-keystore.md)、[ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md)、[ADR-0110](ADR-0110-backup-streaming-limits-and-exclusions.md)
 - 范围：仅 B2：v5 容器/严格 manifest（只支持 `embedded`、`external_sync` 两模式）、configs 三分类与 upsert、选域恢复、云端配对共享照片；不做 WebDAV/保留策略/仅 Wi-Fi/快速同步/UI 重排/头像增量/独立补图，不新增依赖/权限/日志框架，不改冻结规范或手改生成物。
 
@@ -21,7 +21,7 @@
 | `format` | string 固定 `"rstar-backup-v5"` | 否 |
 | `format_version` | int 固定 `5` | 否 |
 | `app_version` | string 非空 ≤128 UTF-8 字节；Dart 取 `_resolveAppVersion()` 失败回退 `"unknown"`，旧包装传 `"unknown"` | 否 |
-| `device_name` / `install_id` | string ≤256/≤128 UTF-8 字节 或 null；B2 写 null，B3b 写真实值 | 是 |
+| `device_name` / `install_id` | 非 null 时非空 string ≤256/≤128 UTF-8 字节，或 null；旧入口写 null，B3b 新入口写真实值 | 是 |
 | `schema_version` | int `PRAGMA user_version`（唯一 schema 来源），1..=当前支持版本 | 否 |
 | `created_ms` | int UTC 毫秒 ≥0（`now_ms`） | 否 |
 | `encryption` | `"aes256"` 或 `"none"`，与全部条目实际一致 | 否 |
@@ -103,3 +103,7 @@
 - 测试矩阵（Rust）：v5 两加密模式×两 photos_mode 往返；严格 schema/Float/u64/未知键/路径/限额/炸弹/旧 parser 拒 v5；ledger_summary 软删+多币种+空库+溢出；分类/14 键/三休眠键/五运行态前缀（含旧 `auto_event:` v1 样本与恢复保留）/`auto_draft:` 边界/扫描范围+动态样本；prefs 分类拒/未知忽略/upsert 保留本机；settings-only 单事务；journal v3 rules-only `prepared`/`installing` 故障注入与回滚、`committed` 收尾及空集；`settings+rules` `rules_done` 崩溃前滚成功 / staged prefs 缺失保持阻断 / 前滚事务失败保持阻断、顺序与重试；ledger 选域矩阵+本机 Settings/Excluded 写回+embedded/external_sync 未选 photos 缺图拒绝/确认+`photo_missing` 键清单+journal v2/v3+迁移确认/票据；预置 marker→v5 含 rules 成功清 marker 并 reload、删 marker 失败阻断；attach 布局/路径/畸形/缺失/失败保状态。
 - Dart：config API 键扫描+动态样本；旧包/扩展名回归；v5 本地/云写入参数与 `appVersion`、`uploadLatest` external_sync 估算；无口令云上传取消不传/确认后传/读失败失败；`v5Rstar` 配对、候选估算含共享照片；下载/attach/缺图二次确认取消/确认、`photo_missing` 重试不删票、终态清理；ledger-only embedded/external_sync 缺图；settings/rules/settings+rules 刷新与迁移确认参数；含 ledger 提交后 rebase 明细 only 首轮不删（本地/云端）；错误码/文案双语；旧 v1-v4/`.db` 流程回归。
 - 5 步实现（每步 `gate.sh`）：①ADR 契约 -> ②storage 容器+configs（`config_domain.rs`/`backup_v5.rs`）-> ③storage 选域恢复+journal v3+外部挂载（`restore_v5.rs`）-> ④bridge/FRB/双 ABI+lock 一次（禁止手改生成物，旧 API 薄包装与测试/夹具更新）-> ④ 后中间批不可发布；⑤Dart 管线+UI/文案（不 codegen）。软预算不等于省略故障测试。
+
+## B3b 修订注记
+- 仍是 v5 容器与严格 manifest，不新增格式版本/键；`device_name`/`install_id` 仍可空，旧 `create_rstar_backup` 包装继续写 null 以兼容 B2 入口。
+- `create_rstar_backup_v5` 与 storage `write_v5_package` 增加可选设备身份参数：非 null 时必须非空且分别 ≤256/≤128 UTF-8 字节，Dart 写入真实设备名与每安装 `install_id`（本机 `backup_install_id`，永不入包）；解析侧同步拒绝空串，旧包 null 照常接受。

@@ -1306,6 +1306,8 @@ fn wire__crate__api__create_rstar_backup_v5_impl(
             let api_app_version = <String>::sse_decode(&mut deserializer);
             let api_photos_mode =
                 <crate::api::RstarBackupPhotosMode>::sse_decode(&mut deserializer);
+            let api_device_name = <Option<String>>::sse_decode(&mut deserializer);
+            let api_install_id = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
@@ -1315,6 +1317,8 @@ fn wire__crate__api__create_rstar_backup_v5_impl(
                         api_now_ms,
                         api_app_version,
                         api_photos_mode,
+                        api_device_name,
+                        api_install_id,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())

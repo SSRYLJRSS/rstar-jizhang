@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
+import 'package:rstar_flutter/src/backup_settings.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
 import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
@@ -128,6 +129,8 @@ class _CloudApi implements RustLibApi {
       String appVersion,
       RstarBackupPhotosMode photosMode,
       int nowMs,
+      String? deviceName,
+      String? installId,
     })
   >
   rstarCalls =
@@ -137,6 +140,8 @@ class _CloudApi implements RustLibApi {
           String appVersion,
           RstarBackupPhotosMode photosMode,
           int nowMs,
+          String? deviceName,
+          String? installId,
         })
       >[];
   final List<RstarBackupPhotosMode> estimateModes = <RstarBackupPhotosMode>[];
@@ -196,11 +201,15 @@ class _CloudApi implements RustLibApi {
       final photosMode =
           invocation.namedArguments[#photosMode] as RstarBackupPhotosMode;
       final nowMs = invocation.namedArguments[#nowMs] as int;
+      final deviceName = invocation.namedArguments[#deviceName] as String?;
+      final installId = invocation.namedArguments[#installId] as String?;
       rstarCalls.add((
         password: password,
         appVersion: appVersion,
         photosMode: photosMode,
         nowMs: nowMs,
+        deviceName: deviceName,
+        installId: installId,
       ));
       const fileName = 'rstar-20260101-000000.rstar';
       final path = '$dir${Platform.pathSeparator}$fileName';
@@ -1039,6 +1048,8 @@ void main() {
         RstarBackupPhotosMode.externalSync,
       );
       expect(api.rstarCalls.single.appVersion, '3.1.0');
+      expect(api.rstarCalls.single.deviceName, 'phone');
+      expect(isValidInstall4(api.rstarCalls.single.installId!), isTrue);
       expect(api.estimateModes, <RstarBackupPhotosMode>[
         RstarBackupPhotosMode.externalSync,
       ]);

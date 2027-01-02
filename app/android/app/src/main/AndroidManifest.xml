@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- WP-23c：阿里云盘备份（ADR-0019 D7）；断网时全功能仍可用，仅云盘不可用 -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- B3b：自动云备份/照片同步判断当前是否为非计费 Wi-Fi（普通权限，无运行时授权） -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <!-- RP-35：自动记账的「已记账」通知；API 33+ 还需运行时授权（开启自动记账时申请） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- ADR-0057：无障碍服务自身提升为前台服务（specialUse），降低被回收概率 -->

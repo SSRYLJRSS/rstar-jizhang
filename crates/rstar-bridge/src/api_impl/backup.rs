@@ -763,6 +763,8 @@ fn create_rstar_backup_v5_inner(
     now_ms: i64,
     app_version: String,
     photos_mode: RstarBackupPhotosMode,
+    device_name: Option<String>,
+    install_id: Option<String>,
 ) -> Result<RstarBackupV5Dto, BridgeError> {
     let (db_path, _staging, photo_root) = rstar_paths()?;
     let referenced_photos = with_conn_locked(|conn| {
@@ -795,7 +797,7 @@ fn create_rstar_backup_v5_inner(
     );
     let dest = dest_dir.join(&name);
     let rule_input = backup_rule_input(rules);
-    let written = rstar_storage::backup_v5::write_v5_package(
+    let written = rstar_storage::backup_v5::write_v5_package_with_identity(
         &db_path,
         &photo_inputs,
         &rule_input,
@@ -804,6 +806,8 @@ fn create_rstar_backup_v5_inner(
         now_ms,
         &app_version,
         storage_mode,
+        device_name.as_deref(),
+        install_id.as_deref(),
     )
     .map_err(map_rstar_error)?;
     let size = std::fs::metadata(&written.path)
@@ -842,7 +846,8 @@ fn create_rstar_backup_v5_inner(
     })
 }
 
-/// 创建 `.rstar` v5 备份；固定使用调用方给出的 app_version 与照片模式。
+/// 创建 `.rstar` v5 备份；固定使用调用方给出的 app_version、照片模式与
+/// 可选设备身份（`None` 写 null）。
 ///
 /// 从读库/照片/受管规则到写包成功或失败返回全程持恢复门读锁。
 pub(crate) fn create_rstar_backup_v5(
@@ -851,9 +856,19 @@ pub(crate) fn create_rstar_backup_v5(
     now_ms: i64,
     app_version: String,
     photos_mode: RstarBackupPhotosMode,
+    device_name: Option<String>,
+    install_id: Option<String>,
 ) -> Result<RstarBackupV5Dto, BridgeError> {
     let _recovery = crate::recovery_gate::try_read()?;
-    create_rstar_backup_v5_inner(dir, password, now_ms, app_version, photos_mode)
+    create_rstar_backup_v5_inner(
+        dir,
+        password,
+        now_ms,
+        app_version,
+        photos_mode,
+        device_name,
+        install_id,
+    )
 }
 
 /// 创建 `.rstar` 备份；旧签名薄包装 v5（Embedded + app_version="unknown"）。
@@ -871,6 +886,8 @@ pub(crate) fn create_rstar_backup(
         now_ms,
         "unknown".to_string(),
         RstarBackupPhotosMode::Embedded,
+        None,
+        None,
     )?;
     Ok(RstarBackupDto {
         path: v5.path,

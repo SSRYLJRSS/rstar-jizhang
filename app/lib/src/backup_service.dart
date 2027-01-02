@@ -19,6 +19,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'package:path_provider/path_provider.dart';
 
+import 'backup_settings.dart';
 import 'cloud/alipan.dart';
 import 'cloud/backup_password_store.dart';
 import 'cloud/cloud_restore_temp.dart';
@@ -31,14 +32,8 @@ import 'platform/channel.dart';
 import 'platform/storage_space.dart';
 import 'rust/api.dart';
 
-/// 自动备份配置键。
-const String kAutoBackupKey = 'auto_backup';
-
-/// 自动备份间隔（小时）。
-const String kAutoBackupIntervalKey = 'auto_backup_interval_hours';
-
-/// 本地保留份数。
-const String kAutoBackupKeepKey = 'auto_backup_keep';
+export 'backup_settings.dart'
+    show kAutoBackupKey, kAutoBackupIntervalKey, kAutoBackupKeepKey;
 
 /// 上次备份时间（毫秒）。
 const String kBackupLastMsKey = 'backup_last_ms';
@@ -135,7 +130,11 @@ class BackupService {
   /// 备份目录（不存在则创建）。
   static Future<String> backupDir() async {
     final cached = _cachedDir;
-    if (cached != null) return cached;
+    if (cached != null) {
+      final dir = Directory(cached);
+      if (!await dir.exists()) await dir.create(recursive: true);
+      return cached;
+    }
     Directory? base;
     try {
       base = await getExternalStorageDirectory();
@@ -182,27 +181,112 @@ class BackupService {
   /// 立即备份为 `.rstar` v5 本地 `embedded` 包（含规则覆盖与受管订阅）。
   ///
   /// `password == null` 生成明文包；`password != null` 生成 AES-256 包。
-  static Future<RstarBackupV5Dto> createRstarNow({String? password}) async {
+  static Future<RstarBackupV5Dto> createRstarNow({String? password}) =>
+      _createRstarNow(password: password, auto: false);
+
+  static Future<RstarBackupV5Dto> _createRstarNow({
+    String? password,
+    required bool auto,
+  }) async {
     final dir = await backupDir();
     await _ensureRstarSpace(dir, RstarBackupPhotosMode.embedded);
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = _nowMs();
+    final identity = await _resolveIdentity(dir: dir);
     final dto = await createRstarBackupV5(
       dir: dir,
       password: password,
       nowMs: now,
       appVersion: await _resolveAppVersion(),
       photosMode: RstarBackupPhotosMode.embedded,
+      deviceName: identity.deviceName,
+      installId: identity.installId,
+    );
+    final named = await _applyRstarFileName(
+      dto,
+      identity: identity,
+      nowMs: now,
+      auto: auto,
     );
     await setConfig(key: kBackupLastMsKey, value: '$now');
     await setConfig(key: kBackupLastErrorKey, value: '');
-    final keep = int.tryParse(await getConfig(key: kAutoBackupKeepKey)) ?? 5;
+    final keep = (await BackupSettingsStore.load()).retentionCount;
     await _pruneRstar(keep);
-    return dto;
+    return named;
   }
 
   /// 测试用：覆盖真实版本读取（默认走 `PlatformChannel.appVersion`）。
   @visibleForTesting
   static Future<AppVersion?> Function()? debugAppVersion;
+
+  /// 测试用：冻结当前时间（毫秒）。
+  @visibleForTesting
+  static int? debugNowMs;
+
+  static int _nowMs() => debugNowMs ?? DateTime.now().millisecondsSinceEpoch;
+
+  static Future<BackupIdentity> _resolveIdentity({String? dir}) async {
+    final deviceName = await resolveBackupDeviceName();
+    var existing = <String>{};
+    if (dir != null) {
+      try {
+        final directory = Directory(dir);
+        if (await directory.exists()) {
+          final names = <String>[];
+          await for (final entry in directory.list(followLinks: false)) {
+            if (entry is File) names.add(entry.uri.pathSegments.last);
+          }
+          existing = collectInstallIdsForDevice(names, deviceName: deviceName);
+        }
+      } catch (_) {
+        // 目录不可读时仅失去既有 install4 碰撞避让，身份仍按本机值/随机生成。
+      }
+    }
+    final installId = await ensureBackupInstallId(existingInstallIds: existing);
+    return BackupIdentity(deviceName: deviceName, installId: installId);
+  }
+
+  /// 把 Rust 写出的 v5 包重命名为 B3b 命名规范：
+  /// `rstar-<device>-<install4>-<YYYYMMDD-HHmmss>-<auto|manual>[-N].rstar`。
+  static Future<RstarBackupV5Dto> _applyRstarFileName(
+    RstarBackupV5Dto dto, {
+    required BackupIdentity identity,
+    required int nowMs,
+    required bool auto,
+  }) async {
+    final source = File(dto.path);
+    if (!await source.exists()) return dto;
+    final dir = source.parent.path;
+    final base = buildRstarBackupBaseName(
+      deviceName: identity.deviceName,
+      installId: identity.installId,
+      nowMs: nowMs,
+      auto: auto,
+    );
+    final targetName = resolveUniqueRstarBackupName(
+      base,
+      exists: (candidate) =>
+          candidate != dto.name &&
+          File('$dir${Platform.pathSeparator}$candidate').existsSync(),
+    );
+    if (targetName == dto.name) return dto;
+    final targetPath = '$dir${Platform.pathSeparator}$targetName';
+    await source.rename(targetPath);
+    return RstarBackupV5Dto(
+      path: targetPath,
+      name: targetName,
+      sizeBytes: dto.sizeBytes,
+      createdMs: dto.createdMs,
+      photoCount: dto.photoCount,
+      encrypted: dto.encrypted,
+      formatVersion: dto.formatVersion,
+      ruleOverrideIncluded: dto.ruleOverrideIncluded,
+      ruleSubscriptionCount: dto.ruleSubscriptionCount,
+      photosMode: dto.photosMode,
+      photoScope: dto.photoScope,
+      domains: dto.domains,
+      settingsIncluded: dto.settingsIncluded,
+    );
+  }
 
   /// 真实应用版本名；原生不可用时返回 `unknown`（不再硬编码 `1.0.0`）。
   static Future<String> _resolveAppVersion() async {
@@ -309,7 +393,7 @@ class BackupService {
           return;
         }
       }
-      final now = DateTime.now().millisecondsSinceEpoch;
+      final now = _nowMs();
       final lastSuccess =
           int.tryParse(await getConfig(key: kAlipanLastUploadMsKey)) ?? 0;
       final lastAttempt =
@@ -327,7 +411,7 @@ class BackupService {
         }
       }
       _uploading = true;
-      await uploadLatest();
+      await uploadLatest(auto: true);
     } on NetworkDisabledException {
       // 总开关在途关闭：保持 alipan_* 状态不变，静默跳过本轮。
       return;
@@ -349,16 +433,17 @@ class BackupService {
   /// 「立即上传」与自动上传共用本方法；失败时抛出，由调用方决定 toast。
   /// 只传 `.rstar`，绝不生成或上传 `.db` 快照，也不依赖本地备份目录与
   /// `cloud_include_bundle` 开关。
-  static Future<CloudUploadOutcome> uploadLatest() async {
+  static Future<CloudUploadOutcome> uploadLatest({bool auto = false}) async {
     // 前置门控必须在写 `alipan_last_attempt_ms` 之前，关闭态零副作用。
     await _guardCloud();
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = _nowMs();
     Directory? work;
     var attemptRecorded = false;
     var networkDisabled = false;
     try {
       final password = await _resolveCloudUploadPassword();
       final appVersion = await _resolveAppVersion();
+      final identity = await _resolveIdentity();
       final temp = await getTemporaryDirectory();
       final estimate = await estimateRstarBackupV5(
         photosMode: RstarBackupPhotosMode.externalSync,
@@ -377,11 +462,23 @@ class BackupService {
         nowMs: now,
         appVersion: appVersion,
         photosMode: RstarBackupPhotosMode.externalSync,
+        deviceName: identity.deviceName,
+        installId: identity.installId,
+      );
+      final named = await _applyRstarFileName(
+        pkg,
+        identity: identity,
+        nowMs: now,
+        auto: auto,
       );
       await _guardCloud();
-      final uploaded = await uploadRefuse(File(pkg.path), pkg.name, '.rstar');
+      final uploaded = await uploadRefuse(
+        File(named.path),
+        named.name,
+        '.rstar',
+      );
       await _guardCloud();
-      final keep = int.tryParse(await getConfig(key: kAlipanKeep)) ?? 5;
+      final keep = (await BackupSettingsStore.load()).retentionCount;
       await _guardCloud();
       await AlipanClient.prune(keep);
       await _guardCloud();
@@ -556,21 +653,25 @@ class BackupService {
       return false;
     }
     await migrateLegacyCloudError();
+    await BackupSettingsStore.ensureMigratedOnce();
     // 云盘「每日」节奏与本地自动备份开关相互独立
     unawaited(maybeCloudUpload(instant: false));
-    String? enabled;
+    final BackupSettings settings;
     try {
-      enabled = await getConfig(key: kAutoBackupKey);
+      settings = await BackupSettingsStore.load();
     } catch (_) {
       return false;
     }
-    if (enabled != '1') return false;
+    if (!settings.autoBackup) return false;
     try {
-      final interval =
-          int.tryParse(await getConfig(key: kAutoBackupIntervalKey)) ?? 24;
+      final interval = settings.autoBackupIntervalHours;
       final last = int.tryParse(await getConfig(key: kBackupLastMsKey)) ?? 0;
       final now = DateTime.now().millisecondsSinceEpoch;
-      if (last > 0 && now - last < interval * 3600 * 1000) {
+      if (!shouldRunAutoBackup(
+        nowMs: now,
+        lastMs: last,
+        intervalHours: interval,
+      )) {
         return false;
       }
       String? password;
@@ -601,7 +702,7 @@ class BackupService {
         );
         return false;
       }
-      final dto = await createRstarNow(password: password);
+      final dto = await _createRstarNow(password: password, auto: true);
       return dto.sizeBytes > 0;
     } catch (e) {
       try {

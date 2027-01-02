@@ -263,6 +263,8 @@ abstract class RustLibApi extends BaseApi {
     required PlatformInt64 nowMs,
     required String appVersion,
     required RstarBackupPhotosMode photosMode,
+    String? deviceName,
+    String? installId,
   });
 
   Future<CreditFeeProgressDto> crateApiCreditFeeProgress({
@@ -2303,6 +2305,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required PlatformInt64 nowMs,
     required String appVersion,
     required RstarBackupPhotosMode photosMode,
+    String? deviceName,
+    String? installId,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2313,6 +2317,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_i_64(nowMs, serializer);
           sse_encode_String(appVersion, serializer);
           sse_encode_rstar_backup_photos_mode(photosMode, serializer);
+          sse_encode_opt_String(deviceName, serializer);
+          sse_encode_opt_String(installId, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2325,7 +2331,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiCreateRstarBackupV5ConstMeta,
-        argValues: [dir, password, nowMs, appVersion, photosMode],
+        argValues: [
+          dir,
+          password,
+          nowMs,
+          appVersion,
+          photosMode,
+          deviceName,
+          installId,
+        ],
         apiImpl: this,
       ),
     );
@@ -2334,7 +2348,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiCreateRstarBackupV5ConstMeta =>
       const TaskConstMeta(
         debugName: "create_rstar_backup_v5",
-        argNames: ["dir", "password", "nowMs", "appVersion", "photosMode"],
+        argNames: [
+          "dir",
+          "password",
+          "nowMs",
+          "appVersion",
+          "photosMode",
+          "deviceName",
+          "installId",
+        ],
       );
 
   @override
