@@ -107,3 +107,4 @@
 ## B3b 修订注记
 - 仍是 v5 容器与严格 manifest，不新增格式版本/键；`device_name`/`install_id` 仍可空，旧 `create_rstar_backup` 包装继续写 null 以兼容 B2 入口。
 - `create_rstar_backup_v5` 与 storage `write_v5_package` 增加可选设备身份参数：非 null 时必须非空且分别 ≤256/≤128 UTF-8 字节，Dart 写入真实设备名与每安装 `install_id`（本机 `backup_install_id`，永不入包）；解析侧同步拒绝空串，旧包 null 照常接受。
+- 上文“范围”行保留 B2 原决策，B3b 仅按本注记扩展身份参数，不改变 B2 容器、选域与恢复契约。

@@ -371,6 +371,55 @@ void main() {
     expect(api.configs[kBackupLastErrorKey], '');
   });
 
+  test('旧保留份数 3 迁移前后均被 BackupService 实际采用（不回落 10）', () async {
+    // 迁移前：仅旧本地键 auto_backup_keep='3'。
+    api.configs
+      ..clear()
+      ..addAll(<String, String>{
+        kAutoBackupKey: '1',
+        kAutoBackupIntervalKey: '24',
+        kAutoBackupKeepKey: '3',
+        kBackupLastMsKey: '1000',
+        kBackupLastErrorKey: '',
+      });
+    for (var i = 1; i <= 4; i++) {
+      File('${backupDir.path}/rstar-old-$i.rstar')
+        ..writeAsBytesSync(<int>[i])
+        ..setLastModifiedSync(DateTime.utc(2025, 1, i));
+    }
+    expect((await BackupSettingsStore.load()).retentionCount, 3);
+    await BackupService.createRstarNow();
+    final afterLocal = backupDir.listSync().whereType<File>().toList();
+    expect(afterLocal, hasLength(3));
+
+    // 迁移后：仅旧云盘键 alipan_keep='3'，首次迁移后同样按 3 份保留清理。
+    for (final file in afterLocal) {
+      file.deleteSync();
+    }
+    api.configs
+      ..clear()
+      ..addAll(<String, String>{
+        kAutoBackupKey: '1',
+        kAutoBackupIntervalKey: '24',
+        kBackupLastMsKey: '1000',
+        kBackupLastErrorKey: '',
+        kLegacyAlipanKeepKey: '3',
+      });
+    BackupSettingsStore.resetForTest();
+    expect(await BackupSettingsStore.migrateLegacyIfNeeded(), isTrue);
+    expect(api.configs[kAutoBackupKeepKey], '3');
+    expect(api.configs[kLegacyAlipanKeepKey], '3');
+    expect((await BackupSettingsStore.load()).retentionCount, 3);
+    for (var i = 1; i <= 4; i++) {
+      File('${backupDir.path}/rstar-new-$i.rstar')
+        ..writeAsBytesSync(<int>[i])
+        ..setLastModifiedSync(DateTime.utc(2025, 2, i));
+    }
+    await BackupService.createRstarNow();
+    final afterMigration = backupDir.listSync().whereType<File>().toList();
+    expect(afterMigration, hasLength(3));
+  });
+
   test('createRstarNow appVersion 读取失败回退 unknown', () async {
     BackupService.debugAppVersion = () async => throw StateError('no platform');
     await BackupService.createRstarNow();

@@ -77,6 +77,13 @@ void main() {
     }
     expect(normalizeBackupRetentionCount(null), 10);
     expect(normalizeBackupRetentionCount(3), 10);
+    // 旧键兼容解析保留正整数原值（旧 UI 的 3 合法），与保存时选项校验分离。
+    expect(parseLegacyBackupRetentionCount(3), 3);
+    expect(parseLegacyBackupRetentionCount(1), 1);
+    expect(parseLegacyBackupRetentionCount(20), 20);
+    expect(parseLegacyBackupRetentionCount(null), 10);
+    expect(parseLegacyBackupRetentionCount(0), 10);
+    expect(parseLegacyBackupRetentionCount(-3), 10);
     for (final d in kBackupRetentionDayOptions) {
       expect(normalizeBackupRetentionDays(d), d);
     }
@@ -283,6 +290,59 @@ void main() {
     expect(api.configs[kBackupQuickSyncKey], '0');
     expect(api.configs[kLegacyAlipanAutoKey], '0');
     expect(api.configs[kLegacyAlipanKeepKey], '5');
+  });
+
+  test('旧本地 auto_backup_keep=3：load 保留 3，迁移不写成 10', () async {
+    api.configs[kAutoBackupKeepKey] = '3';
+
+    expect((await BackupSettingsStore.load()).retentionCount, 3);
+    expect(await BackupSettingsStore.migrateLegacyIfNeeded(), isTrue);
+    expect(api.configs[kAutoBackupKeepKey], '3');
+    expect(api.configs.containsKey(kLegacyAlipanKeepKey), isFalse);
+    expect(
+      api.writes.where((w) => w.$1 == kAutoBackupKeepKey).toList(),
+      isEmpty,
+    );
+    expect((await BackupSettingsStore.load()).retentionCount, 3);
+
+    final writesAfterFirst = api.writes.length;
+    expect(await BackupSettingsStore.migrateLegacyIfNeeded(), isFalse);
+    expect(api.writes.length, writesAfterFirst);
+    expect(api.configs[kAutoBackupKeepKey], '3');
+  });
+
+  test('仅旧云盘 alipan_keep=3：迁移写原值 3、幂等且保留旧键', () async {
+    api.configs[kLegacyAlipanKeepKey] = '3';
+
+    expect((await BackupSettingsStore.load()).retentionCount, 3);
+    expect(await BackupSettingsStore.migrateLegacyIfNeeded(), isTrue);
+    expect(api.configs[kAutoBackupKeepKey], '3');
+    expect(api.configs[kLegacyAlipanKeepKey], '3');
+    expect((await BackupSettingsStore.load()).retentionCount, 3);
+
+    final writesAfterFirst = api.writes.length;
+    expect(await BackupSettingsStore.migrateLegacyIfNeeded(), isFalse);
+    expect(api.writes.length, writesAfterFirst);
+    expect(api.configs[kAutoBackupKeepKey], '3');
+    expect(api.configs[kLegacyAlipanKeepKey], '3');
+  });
+
+  test('本地 auto_backup_keep=3 与云盘 alipan_keep=20 并存：本地优先保留 3', () async {
+    api.configs
+      ..[kAutoBackupKeepKey] = '3'
+      ..[kLegacyAlipanKeepKey] = '20';
+
+    expect((await BackupSettingsStore.load()).retentionCount, 3);
+    expect(await BackupSettingsStore.migrateLegacyIfNeeded(), isTrue);
+    expect(api.configs[kAutoBackupKeepKey], '3');
+    expect(api.configs[kLegacyAlipanKeepKey], '20');
+    expect((await BackupSettingsStore.load()).retentionCount, 3);
+
+    final writesAfterFirst = api.writes.length;
+    expect(await BackupSettingsStore.migrateLegacyIfNeeded(), isFalse);
+    expect(api.writes.length, writesAfterFirst);
+    expect(api.configs[kAutoBackupKeepKey], '3');
+    expect(api.configs[kLegacyAlipanKeepKey], '20');
   });
 
   test('设备名规范化：trim/空格与非法字符转 -/空回退 phone/≤24 字符', () {

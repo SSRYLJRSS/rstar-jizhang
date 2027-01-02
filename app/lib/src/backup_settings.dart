@@ -26,7 +26,8 @@ const String kBackupRetentionModeKey = 'backup_retention_mode';
 /// 按天保留的天数（可选 7/30/90）。
 const String kBackupRetentionDaysKey = 'backup_retention_days';
 
-/// 按份数保留的份数键（沿用旧本地键 `auto_backup_keep`，可选 5/10/20/50）。
+/// 按份数保留的份数键（沿用旧本地键 `auto_backup_keep`；新设置保存可选
+/// 5/10/20/50，旧值的正整数兼容读原样保留）。
 const String kAutoBackupKeepKey = 'auto_backup_keep';
 
 /// 仅非计费 Wi-Fi 时自动云备份/照片同步。
@@ -178,9 +179,18 @@ int normalizeBackupIntervalHours(int? raw) {
   return kBackupDefaultIntervalHours;
 }
 
-/// 归一化按份数保留份数；非法/缺失回落默认 10。
+/// 归一化新设置保存时的按份数保留份数；非法/缺失回落默认 10。
+///
+/// 只用于 [BackupSettingsStore.save] 与新 UI 输入；旧键兼容读/迁移走
+/// [parseLegacyBackupRetentionCount]，避免旧版合法的 3 被放大成默认 10。
 int normalizeBackupRetentionCount(int? raw) {
   if (raw != null && kBackupRetentionCountOptions.contains(raw)) return raw;
+  return kBackupRetentionDefaultCount;
+}
+
+/// 兼容解析旧保留份数：正整数原样保留（含旧 UI 的 3），其余回落默认 10。
+int parseLegacyBackupRetentionCount(int? raw) {
+  if (raw != null && raw > 0) return raw;
   return kBackupRetentionDefaultCount;
 }
 
@@ -301,7 +311,7 @@ class BackupSettingsStore {
 
     var keepRaw = await _read(kAutoBackupKeepKey);
     if (keepRaw.isEmpty) keepRaw = await _read(kLegacyAlipanKeepKey);
-    final retentionCount = normalizeBackupRetentionCount(
+    final retentionCount = parseLegacyBackupRetentionCount(
       int.tryParse(keepRaw.trim()),
     );
 
@@ -379,7 +389,7 @@ class BackupSettingsStore {
         int.tryParse(legacyKeepCloud.trim()) != null;
     if (legacyKeepLocal.isEmpty) {
       final raw = int.tryParse(legacyKeepCloud.trim());
-      final count = normalizeBackupRetentionCount(raw);
+      final count = parseLegacyBackupRetentionCount(raw);
       await _write(kAutoBackupKeepKey, '$count');
       changed = true;
     }
