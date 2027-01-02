@@ -4,6 +4,7 @@
 //
 // 网络层用 fake transport、configs/备份生成用 RustLib mock、目录用
 // path_provider 方法通道指向临时根：不联网、不碰生产默认路径。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -186,6 +187,22 @@ String _uploadNameFor(_FakeConfigApi api) => buildRstarBackupFileName(
   auto: false,
 );
 
+WebDavCredentials _webdavCredentialsFor(WebDavFixtureServer server) =>
+    WebDavCredentials(
+      serverUrl: server.baseUrl,
+      username: 'alice',
+      appPassword: 'app-pass',
+      certificates: <WebDavCertificateInfo>[
+        WebDavCertificateInfo(
+          host: '127.0.0.1',
+          port: server.port,
+          sha256: kWebDavTestCertAFingerprint,
+          startValidityMs: DateTime.utc(2027, 1, 2).millisecondsSinceEpoch,
+          endValidityMs: DateTime.utc(2036, 1, 2).millisecondsSinceEpoch,
+        ),
+      ],
+    );
+
 class _FakeConfigApi implements RustLibApi {
   _FakeConfigApi(this.values);
 
@@ -311,6 +328,7 @@ class _FakeConfigApi implements RustLibApi {
 class _FakeTransport implements AlipanTransport {
   bool v5Exists = true;
   bool failCreate = false;
+  String? failMetaContains;
   final List<String> created = <String>[];
   final List<({String name, String parent})> fileCreates =
       <({String name, String parent})>[];
@@ -362,6 +380,10 @@ class _FakeTransport implements AlipanTransport {
       }
       if (failCreate) {
         throw AlipanException('上传失败', statusCode: 500);
+      }
+      final failMeta = failMetaContains;
+      if (failMeta != null && name.contains(failMeta)) {
+        throw AlipanException('meta 写入失败', statusCode: 500);
       }
       created.add(name);
       fileCreates.add((name: name, parent: parent));
@@ -744,6 +766,98 @@ void main() {
       metaSha256ByName: <String, String>{synced.name: synced.sha256},
     );
     expect(decision.action, QuickSyncAction.uploadLocal);
+  });
+
+  test('meta 写失败 best-effort：上传仍成功，last_upload 与游标仍刷新', () async {
+    transport.failMetaContains = '.meta.json';
+    final outcome = await BackupService.uploadLatest();
+    final expectedName = _uploadNameFor(api);
+    expect(outcome.rstarName, expectedName);
+    expect(configs[kAlipanLastUploadMsKey], isNotEmpty);
+    expect(configs[kAlipanLastUploadNameKey], outcome.rstarName);
+    final synced = await BackupQuickSync.loadLastSyncedId(
+      target: kBackupSyncTargetAlipan,
+    );
+    expect(synced, isNotNull);
+    expect(synced!.name, outcome.rstarName);
+    expect(transport.created, contains(outcome.rstarName));
+    expect(leftoverUploadDirs(), isEmpty);
+  });
+
+  test('WebDAV meta 写失败 best-effort：上传仍成功且游标刷新', () async {
+    final server = await WebDavFixtureServer.start();
+    addTearDown(server.close);
+    HttpOverrides.global = null;
+    server.failV5MetaWrites = true;
+    secrets.values[SecureSecretSlots.webdavCred] = jsonEncode(
+      _webdavCredentialsFor(server).toJson(),
+    );
+
+    final outcome = await BackupService.uploadLatestWebDav();
+
+    expect(outcome.rstarName, endsWith('.rstar'));
+    final synced = await BackupQuickSync.loadLastSyncedId(
+      target: kBackupSyncTargetWebDav,
+    );
+    expect(synced, isNotNull);
+    expect(synced!.name, outcome.rstarName);
+    expect(synced.sha256, isNotEmpty);
+    expect(
+      server.files.keys.any((k) => k.endsWith('/v5/${outcome.rstarName}')),
+      isTrue,
+    );
+    expect(
+      server.files.keys.any((k) => k.contains('/v5/meta/')),
+      isFalse,
+      reason: '注入 meta PUT 500 后不应落盘 meta',
+    );
+  });
+
+  test('uploadLatestWebDav 独立防重入：并发调用仅一次上传，完成后释放锁', () async {
+    final server = await WebDavFixtureServer.start();
+    addTearDown(server.close);
+    HttpOverrides.global = null;
+    secrets.values[SecureSecretSlots.webdavCred] = jsonEncode(
+      _webdavCredentialsFor(server).toJson(),
+    );
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    var blocked = false;
+    server.beforePut = (request) async {
+      if (!blocked && request.appPath.contains('.rstar.part-')) {
+        blocked = true;
+        entered.complete();
+        await release.future;
+      }
+    };
+
+    final first = BackupService.uploadLatestWebDav();
+    await entered.future;
+    expect(BackupService.isWebDavUploading, isTrue);
+    expect(BackupService.isUploading, isFalse, reason: 'WebDAV 上传锁独立于阿里云盘上传锁');
+    final second = BackupService.uploadLatestWebDav();
+    await expectLater(
+      second,
+      throwsA(
+        isA<WebDavException>().having(
+          (e) => e.code,
+          'code',
+          kWebDavErrConflict,
+        ),
+      ),
+    );
+    expect(api.rstarCalls, hasLength(1), reason: '第二次调用不得重复打包上传');
+
+    release.complete();
+    final outcome = await first;
+    expect(outcome.rstarName, endsWith('.rstar'));
+    expect(BackupService.isWebDavUploading, isFalse);
+    expect(server.files.keys.where((k) => k.endsWith('.rstar')), hasLength(1));
+
+    // 锁释放后可再次上传；同秒同名冲突自动追号，不覆盖已有包。
+    await BackupService.uploadLatestWebDav();
+    expect(api.rstarCalls, hasLength(2));
+    expect(server.files.keys.where((k) => k.endsWith('.rstar')), hasLength(2));
   });
 
   test('uploadLatest 空间不足：写包/建临时目录/上传前失败', () async {

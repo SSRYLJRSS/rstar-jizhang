@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/cloud/backup_quick_sync.dart';
 import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
 import 'package:rstar_flutter/src/cloud/photo_restore_service.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync.dart';
@@ -343,6 +344,11 @@ void main() {
     expect(restore.prepareCalls, 0);
     expect(File(downloadedPath!).existsSync(), isFalse);
     expect(find.text(zh.backupRestoreCloudKept), findsOneWidget);
+    expect(
+      api.configs[kBackupLastSyncedIdKey],
+      contains('rstar-20260102-000000.rstar'),
+      reason: '恢复云端 v5 快照成功后回写快速同步游标',
+    );
   });
 
   testWidgets('v5 .rstar 预览取消：取消票据、不提交、清理临时副本', (tester) async {

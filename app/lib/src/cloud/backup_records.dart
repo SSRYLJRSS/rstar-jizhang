@@ -182,7 +182,14 @@ List<BackupRecord> buildBackupRecords({
   }
   records.sort((a, b) {
     final byTime = b.createdMs.compareTo(a.createdMs);
-    return byTime != 0 ? byTime : b.name.compareTo(a.name);
+    if (byTime != 0) return byTime;
+    final pa = parseRstarBackupName(a.name);
+    final pb = parseRstarBackupName(b.name);
+    if (pa != null && pb != null) {
+      final byCollision = pb.collisionIndex.compareTo(pa.collisionIndex);
+      if (byCollision != 0) return byCollision;
+    }
+    return b.name.compareTo(a.name);
   });
   return records;
 }

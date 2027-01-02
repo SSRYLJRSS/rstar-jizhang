@@ -364,10 +364,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
     await _syncAutoMirror();
     await _runDueCycles();
-    await _autoBackupTick();
-    // 照片同步不阻塞首帧：状态/网络都在后台，结果只进通知器。
+    // 照片同步与提醒不等待自动备份/长上传完成：状态/网络都在后台，结果只进通知器。
     unawaited(PhotoSyncService.instance.onStartup());
-    if (mounted) await ReminderPlanner.sync(stringsOf(context));
+    if (mounted) unawaited(ReminderPlanner.sync(stringsOf(context)));
+    await _autoBackupTick();
   }
 
   /// 首次启动依次展示一次性提示（v11 升级提示 → 单币种口径提示 → 联网汇率隐私同意），

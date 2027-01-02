@@ -256,6 +256,46 @@ void main() {
       }
     });
 
+    test('同秒冲突名按 collisionIndex 排序：留 N=1 保留 -1 新包，删除无后缀旧包', () {
+      const base = 'rstar-phone-a1b2-20260105-000000-auto';
+      final one = planBackupRetention(
+        entries: <RetentionEntry>[
+          _entry('$base.rstar'),
+          _entry('$base-1.rstar'),
+        ],
+        mode: BackupRetentionMode.count,
+        count: 1,
+        days: 30,
+        nowMs: DateTime.utc(2026, 1, 6).millisecondsSinceEpoch,
+      );
+      expect(one.autoPool.map((e) => e.name).toList(), <String>[
+        '$base-1.rstar',
+        '$base.rstar',
+      ]);
+      expect(one.keep.map((e) => e.name).toList(), <String>['$base-1.rstar']);
+      expect(one.deleteNames, <String>{'$base.rstar'});
+
+      // 多个冲突序号时数值最大的最新，旧字典序会把 -2 排到最旧或反删新包。
+      final multi = planBackupRetention(
+        entries: <RetentionEntry>[
+          _entry('$base.rstar'),
+          _entry('$base-1.rstar'),
+          _entry('$base-2.rstar'),
+        ],
+        mode: BackupRetentionMode.count,
+        count: 1,
+        days: 30,
+        nowMs: DateTime.utc(2026, 1, 6).millisecondsSinceEpoch,
+      );
+      expect(multi.autoPool.map((e) => e.name).toList(), <String>[
+        '$base-2.rstar',
+        '$base-1.rstar',
+        '$base.rstar',
+      ]);
+      expect(multi.keep.map((e) => e.name).toList(), <String>['$base-2.rstar']);
+      expect(multi.deleteNames, <String>{'$base.rstar', '$base-1.rstar'});
+    });
+
     test('按天数 D：窗口内 + 自动池保底 3，不拿手动/锁定/存量充数', () {
       final now = DateTime.utc(2026, 2, 15).millisecondsSinceEpoch;
       final entries = <RetentionEntry>[

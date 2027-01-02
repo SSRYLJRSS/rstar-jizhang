@@ -146,6 +146,12 @@ class WebDavFixtureServer {
   /// PUT 实际只存前 `length - dropBytesOnPut` 字节（写后校验失败测试）。
   int dropBytesOnPut = 0;
 
+  /// PUT 前钩子（并发上传测试可在此阻塞首个请求）。
+  Future<void> Function(WebDavTestRequest request)? beforePut;
+
+  /// `v5/meta/` 下的 PUT 固定返回 500（meta 写入 best-effort 测试）。
+  bool failV5MetaWrites = false;
+
   /// GET 包体发送前延迟（配合短 idleTimeout）。
   Duration? getBodyDelay;
 
@@ -436,6 +442,13 @@ class WebDavFixtureServer {
       return;
     }
     final path = request.appPath;
+    if (failV5MetaWrites && path.contains('/v5/meta/')) {
+      response.statusCode = HttpStatus.internalServerError;
+      await response.close();
+      return;
+    }
+    final before = beforePut;
+    if (before != null) await before(request);
     final conditional =
         !ignoreConditionalHeaders &&
         request.ifNoneMatch != null &&

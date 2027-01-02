@@ -165,5 +165,31 @@ void main() {
       );
       expect(records.last.createdMs, 1000);
     });
+
+    test('同秒冲突名按 collisionIndex 排序：-1 新包排在无后缀旧包之前', () {
+      const base = 'rstar-phone-a1b2-20260105-000000-auto';
+      final records = buildBackupRecords(
+        localBundles: const <RstarFileInfo>[],
+        localDbs: const <BackupFileDto>[],
+        cloudFiles: <AlipanFile>[
+          AlipanFile(
+            fileId: 'old',
+            name: '$base.rstar',
+            size: 100,
+            createdAt: '',
+          ),
+          AlipanFile(
+            fileId: 'new',
+            name: '$base-1.rstar',
+            size: 100,
+            createdAt: '',
+          ),
+        ],
+      );
+      expect(records.map((r) => r.name).toList(), <String>[
+        '$base-1.rstar',
+        '$base.rstar',
+      ]);
+    });
   });
 }

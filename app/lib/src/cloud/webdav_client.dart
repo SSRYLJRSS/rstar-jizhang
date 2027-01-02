@@ -330,6 +330,12 @@ class WebDavClient {
   /// 确保目录存在（逐段 MKCOL；已存在不报错）。
   Future<void> ensureDirectory(String relativePath) async {
     final normalized = normalizeBackupRemotePath(relativePath);
+    final rootParts = credentials.normalizedRootFolder.split('/');
+    // 嵌套 rootFolder（如 backup/rstar）的父级也要逐段创建；父级缺失时
+    // 直接对完整路径 MKCOL 会被服务器以 409 拒绝。
+    for (var i = 1; i < rootParts.length; i++) {
+      await _ensureRootAncestor(rootParts.sublist(0, i));
+    }
     await _ensureDirectoryNode('', _uriFor('', directory: true));
     if (normalized.isEmpty) return;
     var current = '';
@@ -337,6 +343,45 @@ class WebDavClient {
       current = current.isEmpty ? part : '$current/$part';
       await _ensureDirectoryNode(current, _uriFor(current, directory: true));
     }
+  }
+
+  Uri _uriForRootAncestor(List<String> rootPrefix) {
+    final segments = <String>[
+      ...baseUri.pathSegments.where((part) => part.isNotEmpty),
+      ...rootPrefix,
+      '',
+    ];
+    return Uri(
+      scheme: 'https',
+      host: baseUri.host,
+      port: baseUri.hasPort ? baseUri.port : null,
+      pathSegments: segments,
+    );
+  }
+
+  Future<void> _ensureRootAncestor(List<String> rootPrefix) async {
+    final uri = _uriForRootAncestor(rootPrefix);
+    final probe = await _send(
+      'PROPFIND',
+      uri,
+      headers: <String, String>{
+        'Depth': '0',
+        HttpHeaders.contentTypeHeader: 'application/xml; charset=utf-8',
+      },
+      body: _Payload.bytes(utf8.encode(_propfindBody)),
+    );
+    final status = probe.response.statusCode;
+    await probe.discard();
+    if (status == 207 || status == 200) return;
+    if (status != 404 && status != 410 && status != 405 && status != 501) {
+      throw _statusException(status);
+    }
+    final created = await _send('MKCOL', uri);
+    final mkcolStatus = created.response.statusCode;
+    await created.discard();
+    if (mkcolStatus >= 200 && mkcolStatus < 300) return;
+    if (mkcolStatus == 405) return;
+    throw _statusException(mkcolStatus);
   }
 
   Future<void> _ensureDirectoryNode(String relativePath, Uri uri) async {

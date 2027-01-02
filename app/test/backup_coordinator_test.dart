@@ -665,6 +665,7 @@ void main() {
       expect(localCalls, 0, reason: '二选一前不跑间隔自动备份');
 
       // 同状态下一次记账保存钩子：先比较云端 ID，仍不得自动上传。
+      coordinator.quickSyncDebounceWindow = const Duration(milliseconds: 40);
       api.configs[kBackupDbDirtySeqKey] = '8';
       await coordinator.onBookkeepingSaved();
       expect(quickUploads, 0);
@@ -975,6 +976,212 @@ void main() {
         ),
         isTrue,
       );
+    });
+
+    test('空云盘快速同步：dirty 递增时 onStartupOrResume 自动上传首包', () async {
+      enableAlipanQuickSync();
+      api.configs[kBackupLastMsKey] = '${now - 25 * 3600 * 1000}';
+      api.configs[kBackupLastAttemptMsKey] = '0';
+      api.configs[kBackupDbDirtySeqKey] = '1';
+      api.configs.remove(kBackupLastSyncedIdKey);
+      var listed = 0;
+      var uploads = 0;
+      var localCalls = 0;
+      coordinator.debugQuickSyncAlipanList = () async {
+        listed++;
+        return const <CloudFile>[];
+      };
+      coordinator.debugQuickSyncUploadAlipan = () async {
+        uploads++;
+        await BackupQuickSync.recordUploaded(
+          target: kBackupSyncTargetAlipan,
+          name: _baseName,
+          sha256: 's1',
+          dirtySeq: 1,
+        );
+      };
+      coordinator.debugLocalAuto = () async {
+        localCalls++;
+        return true;
+      };
+
+      final run = await coordinator.onStartupOrResume();
+      expect(listed, 1);
+      expect(run.quickSync, isNotNull);
+      expect(
+        run.quickSync!.results.single.result.action,
+        QuickSyncAction.uploadLocal,
+      );
+      expect(run.needsUserChoice, isFalse);
+      expect(uploads, 1, reason: '空云盘有 dirty 必须自动上传首包');
+      expect(localCalls, 1);
+      expect((await BackupQuickSync.loadLastSyncedId())!.name, _baseName);
+    });
+
+    test('空云盘快速同步：WebDAV 空列表且有 dirty 自动上传首包', () async {
+      useWifiForTest(true);
+      api.configs.remove(kAlipanClientId);
+      coordinator.debugLoadSettings = () async => settings(quickSync: true);
+      secrets.values[SecureSecretSlots.webdavCred] = jsonEncode(
+        const WebDavCredentials(
+          serverUrl: 'https://dav.example.test/dav/',
+          username: 'synthetic',
+          appPassword: 'synthetic-app-password',
+        ).toJson(),
+      );
+      api.configs[kBackupDbDirtySeqKey] = '2';
+      var listed = 0;
+      var uploads = 0;
+      coordinator.debugWebDavList = () async {
+        listed++;
+        return const <CloudFile>[];
+      };
+      coordinator.debugQuickSyncUploadWebDav = () async {
+        uploads++;
+        await BackupQuickSync.recordUploaded(
+          target: kBackupSyncTargetWebDav,
+          name: _newName,
+          etag: '"e2"',
+          sha256: 's2',
+          dirtySeq: 2,
+        );
+      };
+
+      final result = await coordinator.runQuickSyncIfEnabled();
+      expect(result, isNotNull);
+      expect(result!.results.single.targetId, 'webdav');
+      expect(result.results.single.result.action, QuickSyncAction.uploadLocal);
+      expect(listed, 1);
+      expect(uploads, 1);
+    });
+
+    test('快速同步单飞：并发调用共享在途 Future，只检查一次', () async {
+      enableAlipanQuickSync();
+      final entered = Completer<void>();
+      final gate = Completer<void>();
+      var listed = 0;
+      coordinator.debugQuickSyncAlipanList = () async {
+        listed++;
+        entered.complete();
+        await gate.future;
+        return const <CloudFile>[];
+      };
+      api.configs[kBackupDbDirtySeqKey] = '0';
+
+      final first = coordinator.runQuickSyncIfEnabled();
+      final second = coordinator.runQuickSyncIfEnabled();
+      expect(identical(first, second), isTrue);
+      await entered.future;
+      expect(listed, 1);
+      gate.complete();
+      final results = await Future.wait(<Future<QuickSyncCheckResult?>>[
+        first,
+        second,
+      ]);
+      expect(results, everyElement(isNotNull));
+      expect(listed, 1);
+      // 完成后可再次发起新一轮检查。
+      await coordinator.runQuickSyncIfEnabled();
+      expect(listed, 2);
+    });
+
+    test('恢复进行中快速同步跳过；恢复结束后可执行', () async {
+      enableAlipanQuickSync();
+      var listed = 0;
+      coordinator.debugQuickSyncAlipanList = () async {
+        listed++;
+        return const <CloudFile>[];
+      };
+      final gate = Completer<void>();
+      final held = RecoveryCoordinator.instance.runExclusive(() => gate.future);
+      expect(RecoveryCoordinator.instance.inProgress, isTrue);
+
+      final skipped = await coordinator.runQuickSyncIfEnabled();
+      expect(skipped, isNull);
+      expect(listed, 0);
+
+      gate.complete();
+      await held;
+      final after = await coordinator.runQuickSyncIfEnabled();
+      expect(after, isNotNull);
+      expect(listed, 1);
+    });
+
+    test('连续记账 3 笔合并防抖为一次快速同步检查', () async {
+      enableAlipanQuickSync();
+      coordinator.quickSyncDebounceWindow = const Duration(milliseconds: 40);
+      api.configs[kBackupDbDirtySeqKey] = '5';
+      api.configs[kBackupLastSyncedIdKey] = const BackupSyncedId(
+        name: _baseName,
+        etag: '"e1"',
+        sha256: 's1',
+        dirtySeq: 5,
+      ).encode();
+      var listed = 0;
+      coordinator.debugQuickSyncAlipanList = () async {
+        listed++;
+        return <CloudFile>[
+          const CloudFile(fileId: 'f1', name: _baseName, size: 1, etag: '"e1"'),
+        ];
+      };
+      coordinator.debugAlipanMetaReader = (name) async => '{"sha256":"s1"}';
+
+      final futures = <Future<void>>[
+        coordinator.onBookkeepingSaved(),
+        coordinator.onBookkeepingSaved(),
+        coordinator.onBookkeepingSaved(),
+      ];
+      expect(listed, 0, reason: '防抖窗口内不立即检查');
+      await Future.wait(futures);
+      expect(listed, 1, reason: '三笔连续记账合并为一次检查');
+
+      // 下一次记账保存重新计时并触发新一次检查。
+      await coordinator.onBookkeepingSaved();
+      expect(listed, 2);
+    });
+
+    test('恢复云端后回写游标：recordRestoredRemote 让下次检查不再二选一', () async {
+      enableAlipanQuickSync();
+      api.configs[kBackupDbDirtySeqKey] = '9';
+      api.configs[kBackupLastSyncedIdKey] = const BackupSyncedId(
+        name: _baseName,
+        etag: '"e1"',
+        sha256: 's1',
+        dirtySeq: 5,
+      ).encode();
+      var uploads = 0;
+      coordinator.debugQuickSyncAlipanList = () async => <CloudFile>[
+        const CloudFile(fileId: 'f2', name: _newName, size: 1, etag: '"e2"'),
+      ];
+      coordinator.debugAlipanMetaReader = (name) async => '{"sha256":"s2"}';
+      coordinator.debugQuickSyncUploadAlipan = () async => uploads++;
+
+      final before = await coordinator.runQuickSyncIfEnabled();
+      expect(before!.needsUserChoice, isTrue);
+      expect(coordinator.quickSyncState.value?.needsUserChoice, isTrue);
+
+      await coordinator.recordRestoredRemote(
+        targetId: kBackupSyncTargetAlipan,
+        remote: const BackupSyncedId(
+          name: _newName,
+          etag: '"e2"',
+          sha256: 's2',
+        ),
+        dirtySeq: await BackupQuickSync.readDirtySeq(),
+      );
+      expect(coordinator.quickSyncState.value, isNull);
+      final stored = await BackupQuickSync.loadLastSyncedId(
+        target: kBackupSyncTargetAlipan,
+      );
+      expect(stored!.name, _newName);
+      expect(stored.etag, '"e2"');
+      expect(stored.sha256, 's2');
+      expect(stored.dirtySeq, 9);
+
+      final after = await coordinator.runQuickSyncIfEnabled();
+      expect(after!.needsUserChoice, isFalse);
+      expect(after.results.single.result.action, QuickSyncAction.upToDate);
+      expect(uploads, 0);
     });
   });
 }

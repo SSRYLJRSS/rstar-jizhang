@@ -251,6 +251,49 @@ void main() {
     }
   });
 
+  test('嵌套 rootFolder：首次 MKCOL 逐段创建父目录与 v5/meta', () async {
+    final server = await WebDavFixtureServer.start();
+    try {
+      final backend = WebDavBackend.fromCredentials(
+        WebDavCredentials(
+          serverUrl: server.baseUrl,
+          username: 'alice',
+          appPassword: 'app-pass',
+          rootFolder: 'backup/rstar',
+          certificates: <WebDavCertificateInfo>[_pinA(server.port)],
+        ),
+      );
+      expect(await backend.ensureV5Folder(), 'v5');
+      expect(server.dirs, contains('backup'));
+      expect(server.dirs, contains('backup/rstar'));
+      expect(server.dirs, contains('backup/rstar/v5'));
+      // 第二次调用幂等：各层已存在时不再 MKCOL 报错。
+      expect(await backend.ensureV5Folder(), 'v5');
+      await backend.writeV5MetaText(
+        name: 'min-app-version.json',
+        content: '{"min_app_version":"1.0.0"}',
+      );
+      expect(server.dirs, contains('backup/rstar/v5/meta'));
+      expect(
+        server.files.keys,
+        contains('backup/rstar/v5/meta/min-app-version.json'),
+      );
+      final meta = await backend.listV5MetaFiles();
+      expect(meta.map((f) => f.name), contains('min-app-version.json'));
+      expect(
+        server.requests.where(
+          (r) =>
+              r.method == 'PROPFIND' &&
+              r.appPath == 'backup/rstar/v5/meta' &&
+              r.headers['depth'] == '1',
+        ),
+        isNotEmpty,
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
   test('非法路径与文件名拒绝，不发出越界请求', () async {
     final server = await WebDavFixtureServer.start();
     try {

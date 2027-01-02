@@ -16,11 +16,14 @@ import 'package:path_provider/path_provider.dart';
 import '../backup_service.dart';
 import '../backup_settings.dart';
 import '../cloud/alipan.dart';
+import '../cloud/backup_coordinator.dart';
 import '../cloud/backup_password_store.dart';
+import '../cloud/backup_quick_sync.dart';
 import '../cloud/backup_records.dart';
 import '../cloud/cloud_restore.dart';
 import '../cloud/cloud_restore_temp.dart';
 import '../cloud/recovery_coordinator.dart';
+import '../cloud/sha256.dart' as shared_sha256;
 import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
@@ -989,11 +992,18 @@ class _BackupPageState extends State<BackupPage> {
       );
       if (!mounted) return _restoreNotCommitted;
       if (record.isRstar) {
-        return await _commitRstarFromPath(
+        final result = await _commitRstarFromPath(
           path: dest,
           name: record.name,
           cloudPasswordHint: true,
         );
+        if (result.ok && isValidRstarBackupName(record.name)) {
+          await _recordRestoredCloudQuickSync(
+            name: record.name,
+            downloadedPath: dest,
+          );
+        }
+        return result;
       }
       final backupDir = await BackupService.backupDir();
       return await _commitDbFromPath(
@@ -1009,6 +1019,32 @@ class _BackupPageState extends State<BackupPage> {
       return _restoreNotCommitted;
     } finally {
       await cleanupTempFile(dest);
+    }
+  }
+
+  /// 云端 `.rstar` 恢复提交成功后回写阿里云盘快速同步游标：远端快照 ID
+  /// （包内容 SHA-256）与恢复后的当前写库序号，避免下次检查重复弹二选一。
+  Future<void> _recordRestoredCloudQuickSync({
+    required String name,
+    required String downloadedPath,
+  }) async {
+    try {
+      var sha = '';
+      try {
+        final downloaded = File(downloadedPath);
+        if (await downloaded.exists()) {
+          sha = shared_sha256.sha256HexOf(await downloaded.readAsBytes());
+        }
+      } catch (_) {
+        // 摘要重算失败时仍写入文件名，游标至少指向该快照。
+      }
+      await BackupCoordinator.instance.recordRestoredRemote(
+        targetId: kBackupSyncTargetAlipan,
+        remote: BackupSyncedId(name: name, sha256: sha),
+        dirtySeq: await BackupQuickSync.readDirtySeq(),
+      );
+    } catch (_) {
+      // 游标回写失败不推翻已成功的云端恢复。
     }
   }
 

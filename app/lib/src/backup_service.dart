@@ -16,7 +16,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
 import 'package:path_provider/path_provider.dart';
 
@@ -419,9 +419,13 @@ class BackupService {
   }
 
   static bool _uploading = false;
+  static bool _webdavUploading = false;
 
   /// 是否有上传正在执行（页面可据此禁用按钮）。
   static bool get isUploading => _uploading;
+
+  /// 是否有 WebDAV 上传正在执行（独立于阿里云盘上传锁）。
+  static bool get isWebDavUploading => _webdavUploading;
 
   /// 云上传守卫：总开关关闭时抛阿里云盘专用可读异常（供页面映射专有文案）。
   static Future<void> _guardCloud() async {
@@ -636,14 +640,19 @@ class BackupService {
       final sha256 = shared_sha256.sha256HexOf(
         await uploadedFile.readAsBytes(),
       );
-      await _writeAlipanV5Meta(
-        uploaded: uploaded,
-        pkg: named,
-        sha256: sha256,
-        appVersion: appVersion,
-        identity: identity,
-        nowMs: now,
-      );
+      try {
+        await _writeAlipanV5Meta(
+          uploaded: uploaded,
+          pkg: named,
+          sha256: sha256,
+          appVersion: appVersion,
+          identity: identity,
+          nowMs: now,
+        );
+      } catch (e) {
+        // `.rstar` 已落盘；meta 写失败只记告警，不推翻上传与后续游标刷新。
+        debugPrint('[backup] write v5 meta failed: $e');
+      }
       await _guardCloud();
       try {
         await RetentionEngine.sweep(
@@ -734,6 +743,24 @@ class BackupService {
     bool auto = false,
     bool allowCellular = false,
   }) async {
+    if (_webdavUploading) {
+      throw const WebDavException(kWebDavErrConflict, message: 'WebDAV 上传正在进行');
+    }
+    _webdavUploading = true;
+    try {
+      return await _uploadLatestWebDavInner(
+        auto: auto,
+        allowCellular: allowCellular,
+      );
+    } finally {
+      _webdavUploading = false;
+    }
+  }
+
+  static Future<CloudUploadOutcome> _uploadLatestWebDavInner({
+    required bool auto,
+    required bool allowCellular,
+  }) async {
     await _guardCloud();
     final settings = await BackupSettingsStore.load();
     final network = await BackupNetworkPolicy.decideWithSettings(
@@ -808,25 +835,31 @@ class BackupService {
             }),
           );
         }
-      } catch (_) {
+      } catch (e) {
         // min-app-version 缺失不阻断已上传的快照。
+        debugPrint('[backup] write v5 min-app-version failed: $e');
       }
-      await backend.writeV5MetaText(
-        name: '$base.meta.json',
-        content: jsonEncode(<String, dynamic>{
-          'format': 'rstar-backup-meta/v1',
-          'name': uploaded.name,
-          'size': uploaded.size,
-          'sha256': sha256,
-          'etag': uploaded.etag,
-          'created_ms': now,
-          'app_version': appVersion,
-          'device_name': identity.deviceName,
-          'install_id': identity.installId,
-          'photos_mode': named.photosMode.name,
-          'domains': named.domains.map((d) => d.name).toList(growable: false),
-        }),
-      );
+      try {
+        await backend.writeV5MetaText(
+          name: '$base.meta.json',
+          content: jsonEncode(<String, dynamic>{
+            'format': 'rstar-backup-meta/v1',
+            'name': uploaded.name,
+            'size': uploaded.size,
+            'sha256': sha256,
+            'etag': uploaded.etag,
+            'created_ms': now,
+            'app_version': appVersion,
+            'device_name': identity.deviceName,
+            'install_id': identity.installId,
+            'photos_mode': named.photosMode.name,
+            'domains': named.domains.map((d) => d.name).toList(growable: false),
+          }),
+        );
+      } catch (e) {
+        // `.rstar` 已落盘；meta 写失败只记告警，不推翻上传与后续游标刷新。
+        debugPrint('[backup] write v5 meta failed: $e');
+      }
       try {
         await RetentionEngine.sweep(
           target: WebDavRetentionTarget(backend),

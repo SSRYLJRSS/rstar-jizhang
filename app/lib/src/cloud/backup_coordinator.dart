@@ -194,7 +194,16 @@ class BackupCoordinator {
   /// 进程内单例。
   static final BackupCoordinator instance = BackupCoordinator._();
 
+  static const Duration _kDefaultQuickSyncDebounce = Duration(seconds: 6);
+
   Future<BackupRunResult>? _autoInFlight;
+  Future<QuickSyncCheckResult?>? _quickSyncInFlight;
+  Timer? _quickSyncDebounceTimer;
+  Completer<QuickSyncCheckResult?>? _quickSyncDebounceCompleter;
+
+  /// 连续记账保存触发快速同步时的合并防抖窗口。
+  @visibleForTesting
+  Duration quickSyncDebounceWindow = _kDefaultQuickSyncDebounce;
 
   /// 最近一次快速同步需要用户二选一的状态（B4 UI 可监听）。
   final ValueNotifier<QuickSyncCheckResult?> quickSyncState =
@@ -538,9 +547,11 @@ class BackupCoordinator {
   }
 
   /// 记账保存后的快速同步检查入口；未开快速同步时零网络动作。
+  ///
+  /// 连续记账保存合并到防抖窗口后的单次检查，避免每笔账都并发列举/上传。
   Future<void> onBookkeepingSaved() async {
     try {
-      await runQuickSyncIfEnabled();
+      await runQuickSyncIfEnabled(debounce: true);
     } catch (_) {
       // 记账后钩子不影响保存结果。
     }
@@ -550,8 +561,60 @@ class BackupCoordinator {
   ///
   /// 云端未变且 `backup_db_dirty_seq` 递增 → 自动上传本地；云端 ID 变化 →
   /// 写入 [quickSyncState] 供 B4 UI 弹二选一，不自行覆盖/恢复。
-  Future<QuickSyncCheckResult?> runQuickSyncIfEnabled() async {
-    if (RecoveryCoordinator.instance.inProgress) return null;
+  ///
+  /// 同一时刻的并发调用共享同一在途 Future；恢复进行中直接跳过；检查与
+  /// 自动上传走 [RecoveryCoordinator.runExclusive]。[debounce] 用于高频
+  /// 记账保存，连续调用合并到一次防抖窗口后的检查。
+  Future<QuickSyncCheckResult?> runQuickSyncIfEnabled({bool debounce = false}) {
+    if (debounce) return _runDebouncedQuickSync();
+    final existing = _quickSyncInFlight;
+    if (existing != null) return existing;
+    if (RecoveryCoordinator.instance.inProgress) {
+      return Future<QuickSyncCheckResult?>.value(null);
+    }
+    final run = RecoveryCoordinator.instance.runExclusive(_runQuickSyncInner);
+    _quickSyncInFlight = run;
+    unawaited(
+      run.then<void>((_) {}, onError: (_) {}).whenComplete(() {
+        if (identical(_quickSyncInFlight, run)) _quickSyncInFlight = null;
+      }),
+    );
+    return run;
+  }
+
+  Future<QuickSyncCheckResult?> _runDebouncedQuickSync() async {
+    // 未开启快速同步时不排定时器：默认关闭下记账保存不应留下悬挂的
+    // 防抖任务（也避免 widget 测试因待决定时器失败）。
+    try {
+      if (!(await _loadSettings()).quickSync) return null;
+    } catch (_) {
+      return null;
+    }
+    _quickSyncDebounceTimer?.cancel();
+    final pending = _quickSyncDebounceCompleter ??=
+        Completer<QuickSyncCheckResult?>();
+    _quickSyncDebounceTimer = Timer(quickSyncDebounceWindow, () {
+      _quickSyncDebounceTimer = null;
+      final completer = _quickSyncDebounceCompleter;
+      _quickSyncDebounceCompleter = null;
+      final check = runQuickSyncIfEnabled();
+      if (completer == null) {
+        unawaited(check);
+        return;
+      }
+      check.then(
+        (result) {
+          if (!completer.isCompleted) completer.complete(result);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!completer.isCompleted) completer.completeError(error, stack);
+        },
+      );
+    });
+    return pending.future;
+  }
+
+  Future<QuickSyncCheckResult?> _runQuickSyncInner() async {
     if (!await _networkAllowed()) return null;
     final settings = await _loadSettings();
     if (!settings.quickSync) return null;
@@ -570,6 +633,24 @@ class BackupCoordinator {
     final result = QuickSyncCheckResult(results: results);
     quickSyncState.value = result.needsUserChoice ? result : null;
     return result;
+  }
+
+  /// 云端恢复提交成功后按目标回写快速同步游标（远端快照 ID + 恢复后当前
+  /// 写库序号），并只清除该目标的待选择状态。
+  Future<void> recordRestoredRemote({
+    required String targetId,
+    required BackupSyncedId remote,
+    int? dirtySeq,
+  }) async {
+    final normalized = targetId == kBackupSyncTargetWebDav
+        ? kBackupSyncTargetWebDav
+        : kBackupSyncTargetAlipan;
+    await BackupQuickSync.recordRestoredRemote(
+      target: normalized,
+      remote: remote,
+      dirtySeq: dirtySeq,
+    );
+    _removeQuickSyncChoice(normalized);
   }
 
   /// 快速同步二选一：用户选择「保留本机覆盖」时立即上传本机快照。
@@ -611,124 +692,120 @@ class BackupCoordinator {
     quickSyncState.value = next.needsUserChoice ? next : null;
   }
 
-  Future<QuickSyncTargetResult?> _checkAlipanQuickSync() async {
+  /// 快速同步单目标检查（阿里云盘/WebDAV 共用）：列出云端最新快照，空云端
+  /// 也进入 [BackupQuickSync.evaluate]（`remote == null` → 有 dirty 时上传首包）。
+  Future<QuickSyncTargetResult?> _checkQuickSyncTarget({
+    required String targetId,
+    required Future<List<CloudFile>> Function() listFiles,
+    required Future<String?> Function(String metaName) readMeta,
+    required Future<void> Function() upload,
+  }) async {
     try {
-      if (!await AlipanClient.configured() || !await AlipanClient.connected()) {
-        return null;
-      }
-      final cloud = AlipanCloud();
-      final files =
-          await (debugQuickSyncAlipanList?.call() ?? cloud.listV5BackupFiles());
-      if (files.isEmpty) return null;
-      final latest = BackupQuickSync.latestRemote(files: files);
-      if (latest == null) return null;
+      final files = await listFiles();
+      BackupSyncedId? remote;
       var sha = '';
-      try {
-        final metaText =
-            await (debugAlipanMetaReader?.call(latest.name) ??
-                cloud.readV5MetaText(
-                  latest.name.toLowerCase().endsWith('.rstar')
-                      ? '${latest.name.substring(0, latest.name.length - 6)}.meta.json'
-                      : '${latest.name}.meta.json',
-                ));
-        sha = BackupQuickSync.parseMetaSha256(metaText);
-      } catch (_) {
-        // meta 缺失时仍以文件名/ETag 作为快照 ID。
+      if (files.isNotEmpty) {
+        final latest = BackupQuickSync.latestRemote(files: files);
+        if (latest != null) {
+          try {
+            final metaName = latest.name.toLowerCase().endsWith('.rstar')
+                ? '${latest.name.substring(0, latest.name.length - 6)}.meta.json'
+                : '${latest.name}.meta.json';
+            sha = BackupQuickSync.parseMetaSha256(await readMeta(metaName));
+          } catch (_) {
+            // meta 缺失时仍以文件名/ETag 作为快照 ID。
+          }
+          remote = BackupSyncedId(
+            name: latest.name,
+            etag: latest.etag,
+            sha256: sha,
+          );
+        }
       }
-      final remote = BackupSyncedId(
-        name: latest.name,
-        etag: latest.etag,
-        sha256: sha,
-      );
-      final last = await BackupQuickSync.loadLastSyncedId(
-        target: kBackupSyncTargetAlipan,
-      );
+      final last = await BackupQuickSync.loadLastSyncedId(target: targetId);
       final dirty = await BackupQuickSync.readDirtySeq();
       final decision = BackupQuickSync.evaluate(
-        remoteFiles: <CloudFile>[
-          CloudFile(
-            fileId: latest.name,
-            name: remote.name,
-            size: 0,
-            etag: remote.etag,
-          ),
-        ],
+        remoteFiles: remote == null
+            ? const <CloudFile>[]
+            : <CloudFile>[
+                CloudFile(
+                  fileId: remote.name,
+                  name: remote.name,
+                  size: 0,
+                  etag: remote.etag,
+                ),
+              ],
         lastSynced: last,
         dirtySeq: dirty,
-        metaSha256ByName: sha.isEmpty
+        metaSha256ByName: remote == null || sha.isEmpty
             ? const <String, String>{}
             : <String, String>{remote.name: sha},
       );
       if (decision.action == QuickSyncAction.uploadLocal) {
-        await (debugQuickSyncUploadAlipan?.call() ??
-            BackupService.uploadLatest(auto: true));
+        await upload();
       }
-      return QuickSyncTargetResult(targetId: 'alipan', result: decision);
+      return QuickSyncTargetResult(targetId: targetId, result: decision);
     } catch (_) {
       return null;
     }
   }
 
-  Future<QuickSyncTargetResult?> _checkWebDavQuickSync() async {
+  Future<QuickSyncTargetResult?> _checkAlipanQuickSync() async {
     try {
-      final credentials = await const WebDavCredentialStore().load();
-      if (credentials == null) return null;
-      final backend = WebDavBackend.fromCredentials(credentials);
-      final files =
-          await (debugWebDavList?.call() ?? backend.listV5BackupFiles());
-      if (files.isEmpty) return null;
-      final latest = BackupQuickSync.latestRemote(files: files);
-      if (latest == null) return null;
-      var sha = '';
-      try {
-        final metaName = latest.name.toLowerCase().endsWith('.rstar')
-            ? '${latest.name.substring(0, latest.name.length - 6)}.meta.json'
-            : '${latest.name}.meta.json';
-        final metaText =
-            await (debugWebDavMetaReader?.call(metaName) ??
-                backend.readV5MetaText(metaName));
-        sha = BackupQuickSync.parseMetaSha256(metaText);
-      } catch (_) {
-        // 无 meta 时以 ETag/名字为准。
+      if (!await AlipanClient.configured() || !await AlipanClient.connected()) {
+        return null;
       }
-      final remote = BackupSyncedId(
-        name: latest.name,
-        etag: latest.etag,
-        sha256: sha,
-      );
-      final last = await BackupQuickSync.loadLastSyncedId(
-        target: kBackupSyncTargetWebDav,
-      );
-      final dirty = await BackupQuickSync.readDirtySeq();
-      final decision = BackupQuickSync.evaluate(
-        remoteFiles: <CloudFile>[
-          CloudFile(
-            fileId: latest.name,
-            name: remote.name,
-            size: 0,
-            etag: remote.etag,
-          ),
-        ],
-        lastSynced: last,
-        dirtySeq: dirty,
-        metaSha256ByName: sha.isEmpty
-            ? const <String, String>{}
-            : <String, String>{remote.name: sha},
-      );
-      if (decision.action == QuickSyncAction.uploadLocal) {
-        await (debugQuickSyncUploadWebDav?.call() ??
-            BackupService.uploadLatestWebDav(auto: true));
-      }
-      return QuickSyncTargetResult(targetId: 'webdav', result: decision);
     } catch (_) {
       return null;
     }
+    final cloud = AlipanCloud();
+    return _checkQuickSyncTarget(
+      targetId: kBackupSyncTargetAlipan,
+      listFiles: () async =>
+          await (debugQuickSyncAlipanList?.call() ?? cloud.listV5BackupFiles()),
+      readMeta: (name) async =>
+          await (debugAlipanMetaReader?.call(name) ??
+              cloud.readV5MetaText(name)),
+      upload: () async =>
+          await (debugQuickSyncUploadAlipan?.call() ??
+              BackupService.uploadLatest(auto: true)),
+    );
+  }
+
+  Future<QuickSyncTargetResult?> _checkWebDavQuickSync() async {
+    WebDavBackend? backend;
+    try {
+      final credentials = await const WebDavCredentialStore().load();
+      if (credentials == null) return null;
+      backend = WebDavBackend.fromCredentials(credentials);
+    } catch (_) {
+      return null;
+    }
+    final target = backend;
+    return _checkQuickSyncTarget(
+      targetId: kBackupSyncTargetWebDav,
+      listFiles: () async =>
+          await (debugWebDavList?.call() ?? target.listV5BackupFiles()),
+      readMeta: (name) async =>
+          await (debugWebDavMetaReader?.call(name) ??
+              target.readV5MetaText(name)),
+      upload: () async =>
+          await (debugQuickSyncUploadWebDav?.call() ??
+              BackupService.uploadLatestWebDav(auto: true)),
+    );
   }
 
   /// 测试隔离：清空单飞/通知状态。
   @visibleForTesting
   void resetForTest() {
     _autoInFlight = null;
+    _quickSyncInFlight = null;
+    _quickSyncDebounceTimer?.cancel();
+    _quickSyncDebounceTimer = null;
+    final pending = _quickSyncDebounceCompleter;
+    _quickSyncDebounceCompleter = null;
+    if (pending != null && !pending.isCompleted) pending.complete(null);
+    quickSyncDebounceWindow = _kDefaultQuickSyncDebounce;
     quickSyncState.value = null;
     debugLoadSettings = null;
     debugEnsureReady = null;

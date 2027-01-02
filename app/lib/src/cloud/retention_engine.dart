@@ -119,18 +119,7 @@ int? _entryTimestampMs(RetentionEntry entry) {
 }
 
 int _compareNewestFirst(RetentionEntry a, RetentionEntry b) {
-  final pa = parseRstarBackupName(a.name);
-  final pb = parseRstarBackupName(b.name);
-  if (pa != null && pb != null) {
-    final byStamp = pb.stamp.compareTo(pa.stamp);
-    if (byStamp != 0) return byStamp;
-    return b.name.compareTo(a.name);
-  }
-  final ta = _entryTimestampMs(a) ?? 0;
-  final tb = _entryTimestampMs(b) ?? 0;
-  final byTime = tb.compareTo(ta);
-  if (byTime != 0) return byTime;
-  return b.name.compareTo(a.name);
+  return compareRstarBackupNamesNewestFirst(a.name, b.name);
 }
 
 /// 从 [entries] 计算保留/删除集合。

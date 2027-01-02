@@ -12,6 +12,7 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
+import '../backup_settings.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../network_gate.dart';
@@ -285,6 +286,12 @@ class PhotoRestoreService
       final byTime = _candidateTimeMs(b.ledger)
           .compareTo(_candidateTimeMs(a.ledger));
       if (byTime != 0) return byTime;
+      final pa = parseRstarBackupName(a.ledger.name);
+      final pb = parseRstarBackupName(b.ledger.name);
+      if (pa != null && pb != null) {
+        final byCollision = pb.collisionIndex.compareTo(pa.collisionIndex);
+        if (byCollision != 0) return byCollision;
+      }
       return b.ledger.name.compareTo(a.ledger.name);
     });
     return out;

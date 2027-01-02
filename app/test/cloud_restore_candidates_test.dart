@@ -275,6 +275,23 @@ void main() {
     expect(list.single.totalBytes, 123);
   });
 
+  test('v5 同秒冲突名按 collisionIndex 排序：-1 新包候选在前', () async {
+    const base = 'rstar-phone-a1b2-20260105-000000-auto';
+    final source = _FakeCandidateSource()
+      ..v5 = <CloudFile>[
+        const CloudFile(fileId: 'old', name: '$base.rstar', size: 100),
+        const CloudFile(fileId: 'new', name: '$base-1.rstar', size: 100),
+      ];
+    PhotoRestoreService.debugSource = source;
+
+    final list = await PhotoRestoreService.instance.listCandidates();
+
+    expect(list.map((c) => c.ledger.name).toList(), <String>[
+      '$base-1.rstar',
+      '$base.rstar',
+    ]);
+  });
+
   test('空列表：无旧备份且 v5 为空返回空候选', () async {
     PhotoRestoreService.debugSource = _FakeCandidateSource();
 

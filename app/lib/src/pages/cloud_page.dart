@@ -11,6 +11,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -18,7 +19,9 @@ import '../backup_service.dart';
 import '../backup_network_policy.dart';
 import '../backup_settings.dart';
 import '../cloud/alipan.dart';
+import '../cloud/backup_coordinator.dart';
 import '../cloud/backup_password_store.dart';
+import '../cloud/backup_quick_sync.dart';
 import '../cloud/backup_records.dart';
 import '../cloud/cloud_restore.dart';
 import '../cloud/cloud_restore_temp.dart';
@@ -27,6 +30,7 @@ import '../cloud/photo_sync.dart';
 import '../cloud/photo_sync_service.dart';
 import '../cloud/recovery_coordinator.dart';
 import '../cloud/restore_network_preference.dart';
+import '../cloud/sha256.dart' as shared_sha256;
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
@@ -1005,6 +1009,12 @@ class _CloudPageState extends State<CloudPage> {
       );
       if (!mounted) return;
       if (outcome.committed) {
+        if (candidate.kind == CloudRestoreKind.v5Rstar) {
+          await _recordRestoredV5QuickSync(
+            candidate: candidate,
+            downloadedPath: dest,
+          );
+        }
         final noticeText = restoreNetworkNoticeText(s, outcome.noticeKey);
         final missingText = outcome.missingPhotoKeys.isEmpty
             ? null
@@ -1036,6 +1046,36 @@ class _CloudPageState extends State<CloudPage> {
           _restoreProgress = null;
         });
       }
+    }
+  }
+
+  /// 恢复云端 v5 快照成功后回写快速同步游标：远端快照 ID（含包内容
+  /// SHA-256）与恢复后的当前写库序号，避免下次检查把同一快照再次判为冲突。
+  Future<void> _recordRestoredV5QuickSync({
+    required CloudRestoreCandidate candidate,
+    required String downloadedPath,
+  }) async {
+    try {
+      var sha = '';
+      try {
+        final file = File(downloadedPath);
+        if (downloadedPath.isNotEmpty && await file.exists()) {
+          sha = shared_sha256.sha256HexOf(await file.readAsBytes());
+        }
+      } catch (_) {
+        // 摘要重算失败时仍写入文件名/ETag，游标至少指向该快照。
+      }
+      await BackupCoordinator.instance.recordRestoredRemote(
+        targetId: kBackupSyncTargetAlipan,
+        remote: BackupSyncedId(
+          name: candidate.ledger.name,
+          etag: candidate.ledger.etag,
+          sha256: sha,
+        ),
+        dirtySeq: await BackupQuickSync.readDirtySeq(),
+      );
+    } catch (_) {
+      // 游标回写失败不推翻已成功的云端恢复。
     }
   }
 

@@ -267,6 +267,15 @@ void main() {
       ],
     );
     expect(tie!.name, 'rstar-beta-a1b2-20260105-000000-auto.rstar');
+    // 同秒冲突名按 collisionIndex：`-1` 比无后缀新。
+    final collision = BackupQuickSync.latestRemote(
+      files: <CloudFile>[
+        _file('rstar-phone-a1b2-20260105-000000-auto.rstar', etag: 'e0'),
+        _file('rstar-phone-a1b2-20260105-000000-auto-1.rstar', etag: 'e1'),
+      ],
+    );
+    expect(collision!.name, 'rstar-phone-a1b2-20260105-000000-auto-1.rstar');
+    expect(collision.etag, 'e1');
     expect(BackupQuickSync.latestRemote(files: const <CloudFile>[]), isNull);
     expect(
       BackupQuickSync.latestRemote(
@@ -342,4 +351,65 @@ void main() {
       expect(BackupQuickSync.parseMetaSha256(null), '');
     },
   );
+
+  test('recordRestoredRemote：按目标写入远端快照与恢复后 dirty_seq，evaluate 不再二选一', () async {
+    final api = _FakeConfigApi(<String, String>{kBackupDbDirtySeqKey: '11'});
+    RustLib.initMock(api: api);
+    addTearDown(RustLib.dispose);
+
+    await BackupQuickSync.recordUploaded(
+      target: kBackupSyncTargetAlipan,
+      name: 'rstar-phone-a1b2-20260101-000000-auto.rstar',
+      etag: '"old"',
+      sha256: 'old-sha',
+      dirtySeq: 3,
+    );
+    await BackupQuickSync.recordUploaded(
+      target: kBackupSyncTargetWebDav,
+      name: 'rstar-phone-a1b2-20260101-000000-auto.rstar',
+      etag: '"w-old"',
+      sha256: 'w-old-sha',
+      dirtySeq: 3,
+    );
+
+    const restored = BackupSyncedId(
+      name: 'rstar-phone-a1b2-20260102-000000-auto.rstar',
+      etag: '',
+      sha256: 'restored-sha',
+      dirtySeq: 0,
+    );
+    await BackupQuickSync.recordRestoredRemote(
+      target: kBackupSyncTargetAlipan,
+      remote: restored,
+    );
+
+    final alipan = await BackupQuickSync.loadLastSyncedId(
+      target: kBackupSyncTargetAlipan,
+    );
+    expect(alipan!.name, restored.name);
+    expect(alipan.etag, '');
+    expect(alipan.sha256, 'restored-sha');
+    expect(alipan.dirtySeq, 11, reason: '未显式传 dirtySeq 时取恢复后当前序号');
+    final webdav = await BackupQuickSync.loadLastSyncedId(
+      target: kBackupSyncTargetWebDav,
+    );
+    expect(webdav!.name, 'rstar-phone-a1b2-20260101-000000-auto.rstar');
+    expect(webdav.sha256, 'w-old-sha', reason: '只更新选中目标，不覆盖另一目标');
+
+    final decision = BackupQuickSync.evaluate(
+      remoteFiles: <CloudFile>[
+        CloudFile(
+          fileId: alipan.name,
+          name: alipan.name,
+          size: 1,
+          etag: alipan.etag,
+        ),
+      ],
+      lastSynced: alipan,
+      dirtySeq: await BackupQuickSync.readDirtySeq(),
+      metaSha256ByName: <String, String>{alipan.name: alipan.sha256},
+    );
+    expect(decision.action, QuickSyncAction.upToDate);
+    expect(decision.needsUserChoice, isFalse);
+  });
 }

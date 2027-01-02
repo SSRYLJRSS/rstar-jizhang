@@ -193,6 +193,22 @@ class BackupQuickSync {
     await setConfig(key: kBackupLastSyncedIdKey, value: jsonEncode(cursors));
   }
 
+  /// 云端恢复提交成功后按目标回写远端快照 ID 与恢复后的当前写库序号，
+  /// 避免下一次快速同步把刚恢复的同一云端快照再次判为冲突。
+  static Future<void> recordRestoredRemote({
+    String target = kBackupSyncTargetAlipan,
+    required BackupSyncedId remote,
+    int? dirtySeq,
+  }) async {
+    await recordUploaded(
+      target: target,
+      name: remote.name,
+      etag: remote.etag,
+      sha256: remote.sha256,
+      dirtySeq: dirtySeq,
+    );
+  }
+
   static String _normalizeTarget(String target) =>
       target == kBackupSyncTargetWebDav
       ? kBackupSyncTargetWebDav
@@ -215,7 +231,7 @@ class BackupQuickSync {
     }
   }
 
-  /// 从云端文件列表选最新快照（按文件名内嵌 UTC 时间戳，同秒按完整名；
+  /// 从云端文件列表选最新快照（按文件名内嵌 UTC 时间戳，同秒按冲突序号；
   /// 不比较本机/服务端当前时钟）。
   static BackupSyncedId? latestRemote({
     required List<CloudFile> files,
@@ -225,13 +241,9 @@ class BackupQuickSync {
         .where((f) => f.name.toLowerCase().endsWith('.rstar'))
         .toList();
     if (candidates.isEmpty) return null;
-    candidates.sort((a, b) {
-      final ta = parseBackupFileNameMs(a.name) ?? 0;
-      final tb = parseBackupFileNameMs(b.name) ?? 0;
-      final byTime = tb.compareTo(ta);
-      if (byTime != 0) return byTime;
-      return b.name.compareTo(a.name);
-    });
+    candidates.sort(
+      (a, b) => compareRstarBackupNamesNewestFirst(a.name, b.name),
+    );
     final latest = candidates.first;
     return BackupSyncedId(
       name: latest.name,

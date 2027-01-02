@@ -714,6 +714,25 @@ int? parseBackupFileNameMs(String name) {
   );
 }
 
+/// 去重排序：按文件名内嵌 UTC 时间戳倒序，同秒按冲突序号倒序
+/// （`-1` 比无后缀新；同序号再按完整名倒序），非规范名回退时间/名称。
+int compareRstarBackupNamesNewestFirst(String a, String b) {
+  final pa = parseRstarBackupName(a);
+  final pb = parseRstarBackupName(b);
+  if (pa != null && pb != null) {
+    final byStamp = pb.stamp.compareTo(pa.stamp);
+    if (byStamp != 0) return byStamp;
+    final byCollision = pb.collisionIndex.compareTo(pa.collisionIndex);
+    if (byCollision != 0) return byCollision;
+    return b.compareTo(a);
+  }
+  final ta = parseBackupFileNameMs(a) ?? 0;
+  final tb = parseBackupFileNameMs(b) ?? 0;
+  final byTime = tb.compareTo(ta);
+  if (byTime != 0) return byTime;
+  return b.compareTo(a);
+}
+
 /// 校验文件名是否符合 B3b 命名规范。
 bool isValidRstarBackupName(String name) => parseRstarBackupName(name) != null;
 
