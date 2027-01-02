@@ -156,6 +156,48 @@ void main() {
     expect(api.configs[kLegacyAlipanUploadModeKey], 'instant');
   });
 
+  testWidgets('旧保留 3：无关设置保存仍写回 3，选择新选项后才归一化', (tester) async {
+    _tall(tester);
+    api.configs.addAll(<String, String>{
+      kLegacyAlipanAutoKey: '1',
+      kLegacyAlipanKeepKey: '3',
+      kLegacyAlipanUploadModeKey: 'instant',
+    });
+    await tester.pumpWidget(
+      _app(BackupAutoSettingsPage(passwordStore: _FakePasswordStore())),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ChoiceChip>(
+            find.byKey(const ValueKey<String>('backup-retention-count-3')),
+          )
+          .selected,
+      isTrue,
+    );
+
+    await tester.tap(find.byKey(const ValueKey<String>('backup-interval-72')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('backup-quick-sync-switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(api.configs[kAutoBackupIntervalKey], '72');
+    expect(api.configs[kBackupQuickSyncKey], '0');
+    expect(api.configs[kAutoBackupKeepKey], '3');
+    expect(api.configs[kLegacyAlipanKeepKey], '3');
+    final reloaded = await tester.runAsync(BackupSettingsStore.load);
+    expect(reloaded?.retentionCount, 3);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('backup-retention-count-20')),
+    );
+    await tester.pumpAndSettle();
+    expect(api.configs[kAutoBackupKeepKey], '20');
+    final selected = await tester.runAsync(BackupSettingsStore.load);
+    expect(selected?.retentionCount, 20);
+  });
+
   testWidgets('统一设置持久化：间隔/快速同步/仅Wi-Fi/保留模式/本机名直连 BackupSettingsStore', (
     tester,
   ) async {

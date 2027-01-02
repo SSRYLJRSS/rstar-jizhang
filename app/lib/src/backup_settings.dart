@@ -181,8 +181,9 @@ int normalizeBackupIntervalHours(int? raw) {
 
 /// 归一化新设置保存时的按份数保留份数；非法/缺失回落默认 10。
 ///
-/// 只用于 [BackupSettingsStore.save] 与新 UI 输入；旧键兼容读/迁移走
-/// [parseLegacyBackupRetentionCount]，避免旧版合法的 3 被放大成默认 10。
+/// 旧键兼容读/迁移走 [parseLegacyBackupRetentionCount]，避免旧版合法的 3
+/// 被放大成默认 10；新 UI 未修改保留份数时，[BackupSettingsStore.save]
+/// 可通过 `preserveLegacyRetentionCount` 按原值写回。
 int normalizeBackupRetentionCount(int? raw) {
   if (raw != null && kBackupRetentionCountOptions.contains(raw)) return raw;
   return kBackupRetentionDefaultCount;
@@ -354,11 +355,19 @@ class BackupSettingsStore {
   }
 
   /// 写回统一设置（只写已登记新键；旧键保持不动以便兼容读）。
-  static Future<void> save(BackupSettings settings) async {
+  ///
+  /// [preserveLegacyRetentionCount] 为 true 且保留份数为正时按原值写回，
+  /// 供设置页在本次未修改保留份数时保留旧版兼容值；其余调用仍走归一化。
+  static Future<void> save(
+    BackupSettings settings, {
+    bool preserveLegacyRetentionCount = false,
+  }) async {
     final interval = normalizeBackupIntervalHours(
       settings.autoBackupIntervalHours,
     );
-    final count = normalizeBackupRetentionCount(settings.retentionCount);
+    final count = preserveLegacyRetentionCount && settings.retentionCount > 0
+        ? settings.retentionCount
+        : normalizeBackupRetentionCount(settings.retentionCount);
     final days = normalizeBackupRetentionDays(settings.retentionDays);
     await _write(kAutoBackupKey, settings.autoBackup ? '1' : '0');
     await _write(kAutoBackupIntervalKey, '$interval');

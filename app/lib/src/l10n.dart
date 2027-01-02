@@ -12418,7 +12418,7 @@ class RstarStringsZh extends RstarStrings {
   String backupRetentionDayChip(int days) => '$days 天';
   @override
   String backupRetentionHintCount(int count) =>
-      '保留最近 $count 份自动备份（兼容旧版已选 3 份）；手动、锁定与存量旧文件永不自动删；云端删除本应用无法撤回。';
+      '保留最近 $count 份自动备份（旧版已选份数在未改选项时保留）；手动、锁定与存量旧文件永不自动删；云端删除本应用无法撤回。';
   @override
   String backupRetentionHintDays(int days) =>
       '保留最近 $days 天内自动备份；手动、锁定与存量旧文件永不自动删；云端删除本应用无法撤回。';
@@ -19178,7 +19178,7 @@ class RstarStringsEn extends RstarStrings {
   String backupRetentionDayChip(int days) => '$days days';
   @override
   String backupRetentionHintCount(int count) =>
-      'Keep the newest $count automatic backups (legacy 3 is preserved); manual, locked, and pre-existing files are never auto-deleted. Cloud deletion cannot be undone by this app.';
+      'Keep the newest $count automatic backups (legacy counts are kept while this option is unchanged); manual, locked, and pre-existing files are never auto-deleted. Cloud deletion cannot be undone by this app.';
   @override
   String backupRetentionHintDays(int days) =>
       'Keep automatic backups within $days days; manual, locked, and pre-existing files are never auto-deleted. Cloud deletion cannot be undone by this app.';

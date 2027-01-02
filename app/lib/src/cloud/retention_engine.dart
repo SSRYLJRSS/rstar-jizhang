@@ -549,6 +549,14 @@ class WebDavRetentionTarget implements RetentionTarget {
     if (entry.isLegacy || entry.isLocked || !entry.isAuto) {
       throw StateError('拒绝自动删除受保护云端备份：${entry.name}');
     }
+    await _deleteEntryAndSidecars(entry);
+  }
+
+  /// 用户主动删除：不经自动池保护守卫，删除后尽力清理 lock/meta sidecar。
+  Future<void> deleteUserEntry(RetentionEntry entry) =>
+      _deleteEntryAndSidecars(entry);
+
+  Future<void> _deleteEntryAndSidecars(RetentionEntry entry) async {
     await backend.deleteFile(entry.reference);
     for (final name in <String>[_lockNameFor(entry), _metaNameFor(entry)]) {
       try {

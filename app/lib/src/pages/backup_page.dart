@@ -1307,7 +1307,7 @@ class _BackupPageState extends State<BackupPage> {
       if (record.isWebDav) {
         final backend = await _webdavBackend();
         final target = WebDavRetentionTarget(backend);
-        await target.deleteEntry(_retentionEntryFor(record));
+        await target.deleteUserEntry(_retentionEntryFor(record));
       } else if (record.isAlipan) {
         if (record.isRstar) {
           await BackupService.deleteCloudRstarFile(

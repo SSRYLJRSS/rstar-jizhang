@@ -1,5 +1,6 @@
 // B4 统一「备份与同步」主页：历史筛选、锁定/另存/删除、NB2 云端清空提示与
 // 标准账单包互跳；全部合成数据与临时目录，不联网。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,12 +10,18 @@ import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/cloud/backup_coordinator.dart';
 import 'package:rstar_flutter/src/cloud/backup_quick_sync.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync.dart' show CloudFile;
+import 'package:rstar_flutter/src/cloud/secure_secret_store.dart';
+import 'package:rstar_flutter/src/cloud/webdav_backend.dart';
+import 'package:rstar_flutter/src/cloud/webdav_credentials.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/backup_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
+import 'support/network_gate_test_support.dart';
+import 'support/webdav_fixture_server.dart';
+import 'support/webdav_test_certs.dart';
 import 'support/zip_test_utils.dart';
 
 const _zh = RstarStringsZh();
@@ -24,6 +31,29 @@ const String _localDb = 'rstar-20260104-000000.db';
 const String _alipanName = 'rstar-Pixel-8-a1b2-20260103-000000-auto.rstar';
 const String _webdavName = 'rstar-Pixel-8-a1b2-20260102-000000-auto.rstar';
 const String _localOlder = 'rstar-Pixel-8-a1b2-20260101-000000-manual.rstar';
+
+class _MemorySecretStore implements SecureSecretStore {
+  final Map<String, String> values = <String, String>{};
+
+  @override
+  Future<SecureSecretStatus> status(String slot) async =>
+      SecureSecretStatus(has: (values[slot] ?? '').isNotEmpty);
+
+  @override
+  Future<String?> get(String slot) async => values[slot];
+
+  @override
+  Future<bool> set(String slot, String value) async {
+    values[slot] = value;
+    return true;
+  }
+
+  @override
+  Future<bool> clear(String slot) async {
+    values.remove(slot);
+    return true;
+  }
+}
 
 Widget _app(
   Widget home, {
@@ -108,7 +138,7 @@ Finder _menu(String name) =>
 
 /// 真实文件 IO 在 FakeAsync 下需交替推进真实事件循环与帧，直到条件成立。
 Future<void> _waitFor(WidgetTester tester, bool Function() done) async {
-  for (var i = 0; i < 60 && !done(); i++) {
+  for (var i = 0; i < 160 && !done(); i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 15)),
     );
@@ -310,6 +340,146 @@ void main() {
     expect(file.existsSync(), isFalse);
     expect(lockFile.existsSync(), isFalse);
     expect(_menu(_localNewest), findsNothing);
+  });
+
+  testWidgets('WebDAV 手动与已锁定 .rstar：统一历史删除清理 sidecar 并刷新消失', (tester) async {
+    _tall(tester);
+    useNetworkGateForTest();
+    final previousOverrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = previousOverrides);
+    final server = (await tester.runAsync(() => WebDavFixtureServer.start()))!;
+    addTearDown(() async {
+      await tester.runAsync(server.close);
+    });
+
+    const manualName = 'rstar-Pixel-8-a1b2-20260106-000000-manual.rstar';
+    const lockedName = 'rstar-Pixel-8-a1b2-20260107-000000-auto.rstar';
+    final manualBase = manualName.substring(0, manualName.length - 6);
+    final lockedBase = lockedName.substring(0, lockedName.length - 6);
+    server
+      ..seedFile('v5/$manualName', <int>[1, 2, 3])
+      ..seedFile('v5/meta/$manualBase.meta.json', utf8.encode('{"m":1}'))
+      ..seedFile('v5/$lockedName', <int>[4, 5, 6])
+      ..seedFile('v5/meta/$lockedBase.lock', utf8.encode('{"locked":true}'))
+      ..seedFile('v5/meta/$lockedBase.meta.json', utf8.encode('{"m":2}'));
+
+    final credentials = WebDavCredentials(
+      serverUrl: server.baseUrl,
+      username: 'alice',
+      appPassword: 'app-pass',
+      certificates: <WebDavCertificateInfo>[
+        WebDavCertificateInfo(
+          host: '127.0.0.1',
+          port: server.port,
+          sha256: kWebDavTestCertAFingerprint,
+          startValidityMs: DateTime.utc(2027, 1, 2).millisecondsSinceEpoch,
+          endValidityMs: DateTime.utc(2036, 1, 2).millisecondsSinceEpoch,
+        ),
+      ],
+    );
+    final memory = _MemorySecretStore();
+    memory.values[SecureSecretSlots.webdavCred] = jsonEncode(
+      credentials.toJson(),
+    );
+    final store = WebDavCredentialStore(store: memory);
+    final backend = WebDavBackend.fromCredentials(credentials);
+
+    await tester.pumpWidget(
+      _app(
+        BackupPage(
+          loadSnapshot: () async => const BackupSnapshot(
+            dir: '/tmp/b4-webdav-delete',
+            files: <BackupFileDto>[],
+            auto: false,
+            intervalHours: 24,
+            keep: 10,
+            lastMs: 0,
+          ),
+          loadCloud: () async {
+            final files = await backend.listV5BackupFiles();
+            final meta = await backend.listV5MetaFiles();
+            final locked = <String>{
+              for (final f in meta)
+                if (f.name.endsWith('.lock'))
+                  f.name.substring(0, f.name.length - 5),
+            };
+            return CloudSummary(
+              webdavConfigured: true,
+              webdavFiles: files,
+              webdavLockedBases: locked,
+            );
+          },
+          webdavStore: store,
+        ),
+      ),
+    );
+    await tester.pump();
+    await _waitFor(
+      tester,
+      () =>
+          _menu(manualName).evaluate().isNotEmpty &&
+          _menu(lockedName).evaluate().isNotEmpty &&
+          find.byType(CircularProgressIndicator).evaluate().isEmpty,
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> deleteViaUi(String name, String base) async {
+      await tester.tap(_menu(name));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(ValueKey<String>('backup-action-delete-$name')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text(_zh.cloudDeleteConfirmBody(name)), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, _zh.delete),
+        ),
+      );
+      await tester.pump();
+      await _waitFor(
+        tester,
+        () =>
+            !server.files.containsKey('R星记账备份/v5/$name') &&
+            !server.files.containsKey('R星记账备份/v5/meta/$base.meta.json') &&
+            !server.files.containsKey('R星记账备份/v5/meta/$base.lock') &&
+            _menu(name).evaluate().isEmpty &&
+            find.byType(CircularProgressIndicator).evaluate().isEmpty,
+      );
+      await tester.pumpAndSettle();
+      expect(server.files.containsKey('R星记账备份/v5/$name'), isFalse);
+      expect(
+        server.files.containsKey('R星记账备份/v5/meta/$base.meta.json'),
+        isFalse,
+      );
+      expect(server.files.containsKey('R星记账备份/v5/meta/$base.lock'), isFalse);
+      expect(_menu(name), findsNothing);
+    }
+
+    await deleteViaUi(manualName, manualBase);
+    await deleteViaUi(lockedName, lockedBase);
+
+    final deletes = server.requests
+        .where((r) => r.method == 'DELETE')
+        .map((r) => r.appPath)
+        .toList();
+    for (final suffix in <String>[
+      'v5/$manualName',
+      'v5/meta/$manualBase.meta.json',
+      'v5/$lockedName',
+      'v5/meta/$lockedBase.lock',
+      'v5/meta/$lockedBase.meta.json',
+    ]) {
+      expect(
+        deletes.where((path) => path.endsWith(suffix)),
+        hasLength(1),
+        reason: suffix,
+      );
+    }
+    expect(find.text(_zh.deleteFailed), findsNothing);
   });
 
   testWidgets('NB2：快速同步报告云端被清空时主页显示提示，状态清除后隐藏', (tester) async {

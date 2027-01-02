@@ -114,7 +114,12 @@ class _BackupAutoSettingsPageState extends State<BackupAutoSettingsPage> {
       _busy = true;
     });
     try {
-      await BackupSettingsStore.save(next);
+      final preserveLegacyRetentionCount =
+          next.retentionCount == previous.retentionCount;
+      await BackupSettingsStore.save(
+        next,
+        preserveLegacyRetentionCount: preserveLegacyRetentionCount,
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() => _settings = previous);
@@ -592,13 +597,7 @@ class _BackupAutoSettingsPageState extends State<BackupAutoSettingsPage> {
                             for (final n in countOptions)
                               ChoiceChip(
                                 key: Key('backup-retention-count-$n'),
-                                label: Text(
-                                  n == settings.retentionCount &&
-                                          !kBackupRetentionCountOptions
-                                              .contains(n)
-                                      ? s.backupRetentionCountChip(n)
-                                      : s.backupRetentionCountChip(n),
-                                ),
+                                label: Text(s.backupRetentionCountChip(n)),
                                 selected: settings.retentionCount == n,
                                 onSelected: _busy
                                     ? null
