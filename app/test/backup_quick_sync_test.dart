@@ -296,9 +296,41 @@ void main() {
       expect(loaded.etag, '"e"');
       expect(loaded.sha256, 'sha');
       expect(loaded.dirtySeq, 12);
+      expect(
+        await BackupQuickSync.loadLastSyncedId(target: kBackupSyncTargetWebDav),
+        isNull,
+      );
       // 显式 dirtySeq 覆盖。
       await BackupQuickSync.recordUploaded(name: 'n.rstar', dirtySeq: 99);
       expect((await BackupQuickSync.loadLastSyncedId())!.dirtySeq, 99);
+      // 两目标各自保存，不互相覆盖。
+      await BackupQuickSync.recordUploaded(
+        target: kBackupSyncTargetWebDav,
+        name: 'webdav.rstar',
+        etag: '"w"',
+        sha256: 'wsha',
+        dirtySeq: 42,
+      );
+      expect((await BackupQuickSync.loadLastSyncedId())!.name, 'n.rstar');
+      final webdav = await BackupQuickSync.loadLastSyncedId(
+        target: kBackupSyncTargetWebDav,
+      );
+      expect(webdav!.name, 'webdav.rstar');
+      expect(webdav.etag, '"w"');
+      expect(webdav.sha256, 'wsha');
+      expect(webdav.dirtySeq, 42);
+      // 旧版本单对象游标仍可作为各目标兼容读。
+      api.configs[kBackupLastSyncedIdKey] = const BackupSyncedId(
+        name: 'legacy.rstar',
+        dirtySeq: 7,
+      ).encode();
+      expect((await BackupQuickSync.loadLastSyncedId())!.name, 'legacy.rstar');
+      expect(
+        (await BackupQuickSync.loadLastSyncedId(
+          target: kBackupSyncTargetWebDav,
+        ))!.name,
+        'legacy.rstar',
+      );
       // 非法值回落 0。
       api.configs[kBackupDbDirtySeqKey] = 'bad';
       expect(await BackupQuickSync.readDirtySeq(), 0);

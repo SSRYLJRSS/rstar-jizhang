@@ -249,7 +249,7 @@ void main() {
       kAutoBackupIntervalKey: '24',
       kBackupDeviceNameKey: 'Pixel 8 Pro',
       kBackupInstallIdKey: 'a1b2',
-      kBackupQuickSyncKey: '1',
+      kBackupQuickSyncKey: '0',
       kBackupWifiOnlyKey: '1',
       kBackupLastMsKey: '0',
     });
@@ -319,7 +319,7 @@ void main() {
   });
 
   test('maybeCloudUpload(auto) 最终上传名 -auto.rstar，临时目录清理', () async {
-    await BackupService.maybeCloudUpload(instant: true);
+    await BackupService.maybeCloudUpload(instant: false);
     expect(api.configs[kAlipanLastErrorKey], anyOf(isNull, isEmpty));
     const expected = 'rstar-Pixel-8-Pro-a1b2-20260102-030405-auto.rstar';
     expect(transport.created.where((n) => n.endsWith('.rstar')), <String>[

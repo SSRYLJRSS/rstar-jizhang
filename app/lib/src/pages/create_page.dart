@@ -19,8 +19,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../amount.dart';
-import '../backup_service.dart';
 import '../category_style.dart';
+import '../cloud/backup_coordinator.dart';
 import '../currency.dart';
 import '../cloud/photo_sync_service.dart';
 import '../design/components/app_card.dart';
@@ -1572,8 +1572,8 @@ class _CreatePageState extends State<CreatePage> {
           ),
         );
       }
-      // 即时上传模式：每笔记账后节流上传轻量快照；失败静默。
-      unawaited(BackupService.maybeCloudUpload(instant: true));
+      // 快速同步开启时先比较云端快照 ID，未变且有新写库序号才上传；失败静默。
+      unawaited(BackupCoordinator.instance.onBookkeepingSaved());
       // 照片同步：记账后 5 分钟去抖，合并连续记账。
       PhotoSyncService.instance.onBookkeepingSaved();
       if (!mounted) return;

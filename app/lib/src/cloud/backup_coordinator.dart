@@ -80,6 +80,7 @@ class BackupRunResult {
     this.clockRollback = false,
     this.attemptedAtMs = 0,
     this.outcomes = const <BackupTargetOutcome>[],
+    this.quickSync,
   });
 
   /// 恢复进行中，未执行。
@@ -103,11 +104,17 @@ class BackupRunResult {
   /// 各目标结果。
   final List<BackupTargetOutcome> outcomes;
 
+  /// 启动/回前台时附带的快速同步检查结果。
+  final QuickSyncCheckResult? quickSync;
+
   /// 是否有任一目标成功（含本地）。
   bool get anySucceeded => outcomes.any((o) => o.succeeded);
 
   /// 是否记录了自动尝试（走过防抖/间隔门）。
   bool get didAttempt => attemptedAtMs > 0;
+
+  /// 快速同步是否存在等待用户二选一的云端变化。
+  bool get needsUserChoice => quickSync?.needsUserChoice ?? false;
 }
 
 /// 一次手动备份结果。
@@ -219,6 +226,9 @@ class BackupCoordinator {
   Future<String?> Function(String name)? debugAlipanMetaReader;
   @visibleForTesting
   Future<String?> Function(String name)? debugWebDavMetaReader;
+  @visibleForTesting
+  Future<CloudUploadOutcome> Function(BackupTargetKind target)?
+  debugManualCloudUpload;
 
   int _nowMs() => debugNowMs?.call() ?? DateTime.now().millisecondsSinceEpoch;
 
@@ -336,6 +346,12 @@ class BackupCoordinator {
   }
 
   Future<BackupTargetOutcome?> _runAlipanAuto(BackupSettings settings) async {
+    if (settings.quickSync) {
+      return const BackupTargetOutcome(
+        target: BackupTargetKind.alipan,
+        skipped: true,
+      );
+    }
     if (!await _networkAllowed()) return null;
     final network = await BackupNetworkPolicy.decideWithSettings(
       settings: settings,
@@ -387,6 +403,12 @@ class BackupCoordinator {
   }
 
   Future<BackupTargetOutcome?> _runWebDavAuto(BackupSettings settings) async {
+    if (settings.quickSync) {
+      return const BackupTargetOutcome(
+        target: BackupTargetKind.webdav,
+        skipped: true,
+      );
+    }
     if (!await _networkAllowed()) return null;
     final network = await BackupNetworkPolicy.decideWithSettings(
       settings: settings,
@@ -471,9 +493,11 @@ class BackupCoordinator {
         return ManualBackupResult(target: target, skipped: true);
       }
       try {
-        final uploaded = target == BackupTargetKind.alipan
-            ? await BackupService.uploadLatest(allowCellular: true)
-            : await BackupService.uploadLatestWebDav(allowCellular: true);
+        final uploaded =
+            await (debugManualCloudUpload?.call(target) ??
+                (target == BackupTargetKind.alipan
+                    ? BackupService.uploadLatest(allowCellular: true)
+                    : BackupService.uploadLatestWebDav(allowCellular: true)));
         return ManualBackupResult(
           target: target,
           succeeded: true,
@@ -485,18 +509,41 @@ class BackupCoordinator {
     });
   }
 
-  /// 启动/回前台统一入口：到期自动备份 + 快速同步检查（快速同步默认关）。
+  /// 启动/回前台统一入口：先做快速同步检查/二选一，再决定是否走间隔自动备份。
   Future<BackupRunResult> onStartupOrResume() async {
-    final run = await runAuto();
+    QuickSyncCheckResult? quick;
     try {
       final settings = await _loadSettings();
       if (settings.quickSync) {
-        await runQuickSyncIfEnabled();
+        quick = await runQuickSyncIfEnabled();
+        if (quick?.needsUserChoice ?? false) {
+          return BackupRunResult(quickSync: quick);
+        }
       }
     } catch (_) {
       // 快速同步失败不影响自动备份结果。
     }
-    return run;
+    final run = await runAuto();
+    if (quick == null) return run;
+    return BackupRunResult(
+      skippedRecovery: run.skippedRecovery,
+      skippedDisabled: run.skippedDisabled,
+      skippedInterval: run.skippedInterval,
+      skippedDebounce: run.skippedDebounce,
+      clockRollback: run.clockRollback,
+      attemptedAtMs: run.attemptedAtMs,
+      outcomes: run.outcomes,
+      quickSync: quick,
+    );
+  }
+
+  /// 记账保存后的快速同步检查入口；未开快速同步时零网络动作。
+  Future<void> onBookkeepingSaved() async {
+    try {
+      await runQuickSyncIfEnabled();
+    } catch (_) {
+      // 记账后钩子不影响保存结果。
+    }
   }
 
   /// 进首页/回前台时检查云端最新快照 ID（仅 `backup_quick_sync=1`）。
@@ -527,7 +574,7 @@ class BackupCoordinator {
 
   /// 快速同步二选一：用户选择「保留本机覆盖」时立即上传本机快照。
   ///
-  /// 成功上传后由上传管线刷新 `backup_last_synced_id` 并清空待选择状态；
+  /// 成功上传后由上传管线刷新对应目标游标，并只清除该目标待选择状态；
   /// 移动网络下遵循手动云备份确认口径（`allowCellular=true` 才执行）。
   Future<ManualBackupResult> keepLocalQuickSyncOverride({
     required QuickSyncTargetResult choice,
@@ -540,19 +587,23 @@ class BackupCoordinator {
       target: target,
       allowCellular: allowCellular,
     );
-    if (result.succeeded) quickSyncState.value = null;
+    if (result.succeeded) _removeQuickSyncChoice(choice.targetId);
     return result;
   }
 
   /// 快速同步二选一：用户选择「恢复云端」后由 B4 的恢复流程接管；这里只清除
   /// 当前待选择状态，避免同一冲突反复弹窗。
   void acknowledgeRemoteRestoreChoice(QuickSyncTargetResult choice) {
+    _removeQuickSyncChoice(choice.targetId);
+  }
+
+  void _removeQuickSyncChoice(String targetId) {
     final current = quickSyncState.value;
     if (current == null) return;
     final remaining = current.results
         .where(
           (r) =>
-              r.targetId != choice.targetId ||
+              r.targetId != targetId ||
               r.result.action != QuickSyncAction.needsUserChoice,
         )
         .toList(growable: false);
@@ -589,7 +640,9 @@ class BackupCoordinator {
         etag: latest.etag,
         sha256: sha,
       );
-      final last = await BackupQuickSync.loadLastSyncedId();
+      final last = await BackupQuickSync.loadLastSyncedId(
+        target: kBackupSyncTargetAlipan,
+      );
       final dirty = await BackupQuickSync.readDirtySeq();
       final decision = BackupQuickSync.evaluate(
         remoteFiles: <CloudFile>[
@@ -643,7 +696,9 @@ class BackupCoordinator {
         etag: latest.etag,
         sha256: sha,
       );
-      final last = await BackupQuickSync.loadLastSyncedId();
+      final last = await BackupQuickSync.loadLastSyncedId(
+        target: kBackupSyncTargetWebDav,
+      );
       final dirty = await BackupQuickSync.readDirtySeq();
       final decision = BackupQuickSync.evaluate(
         remoteFiles: <CloudFile>[
@@ -687,5 +742,6 @@ class BackupCoordinator {
     debugQuickSyncAlipanList = null;
     debugAlipanMetaReader = null;
     debugWebDavMetaReader = null;
+    debugManualCloudUpload = null;
   }
 }

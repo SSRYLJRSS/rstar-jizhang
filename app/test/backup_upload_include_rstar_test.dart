@@ -4,6 +4,7 @@
 //
 // 网络层用 fake transport、configs/备份生成用 RustLib mock、目录用
 // path_provider 方法通道指向临时根：不联网、不碰生产默认路径。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -14,10 +15,13 @@ import 'package:rstar_flutter/src/backup_service.dart';
 import 'package:rstar_flutter/src/backup_settings.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
+import 'package:rstar_flutter/src/cloud/backup_quick_sync.dart';
 import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
 import 'package:rstar_flutter/src/cloud/photo_restore_service.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_service.dart';
+import 'package:rstar_flutter/src/cloud/secure_secret_store.dart';
+import 'package:rstar_flutter/src/cloud/webdav_credentials.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/cloud_page.dart';
 import 'package:rstar_flutter/src/pages/widgets/upload_settings_card.dart';
@@ -26,6 +30,8 @@ import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
 import 'support/network_gate_test_support.dart';
+import 'support/webdav_fixture_server.dart';
+import 'support/webdav_test_certs.dart';
 
 const MethodChannel _pathProviderChannel = MethodChannel(
   'plugins.flutter.io/path_provider',
@@ -150,6 +156,29 @@ class _FakePasswordStore implements BackupPasswordStore {
   }
 }
 
+class _FakeSecrets implements SecureSecretStore {
+  final Map<String, String> values = <String, String>{};
+
+  @override
+  Future<SecureSecretStatus> status(String slot) async =>
+      SecureSecretStatus(has: values.containsKey(slot));
+
+  @override
+  Future<String?> get(String slot) async => values[slot];
+
+  @override
+  Future<bool> set(String slot, String value) async {
+    values[slot] = value;
+    return true;
+  }
+
+  @override
+  Future<bool> clear(String slot) async {
+    values.remove(slot);
+    return true;
+  }
+}
+
 String _uploadNameFor(_FakeConfigApi api) => buildRstarBackupFileName(
   deviceName: 'Test-Phone',
   installId: 'a1b2',
@@ -187,6 +216,7 @@ class _FakeConfigApi implements RustLibApi {
   final List<RstarBackupPhotosMode> estimateCalls = <RstarBackupPhotosMode>[];
   int legacyRstarCalls = 0;
   int createBackupCalls = 0;
+  void Function()? onCreateRstarBackupV5;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
@@ -245,6 +275,7 @@ class _FakeConfigApi implements RustLibApi {
         deviceName: deviceName,
         installId: installId,
       ));
+      onCreateRstarBackupV5?.call();
       final path = '$dir/$_tempRstarName';
       return File(path)
           .writeAsBytes(<int>[1, 2, 3, 4], flush: true)
@@ -357,6 +388,8 @@ void main() {
   late _FakeConfigApi api;
   late _FakeTransport transport;
   late BackupPasswordStore previousStore;
+  late SecureSecretStore previousSecrets;
+  late _FakeSecrets secrets;
 
   setUpAll(() async {
     root = await Directory.systemTemp.createTemp('rstar-upload-v5-');
@@ -404,6 +437,8 @@ void main() {
     transport = _FakeTransport();
     AlipanClient.debugTransport = transport;
     previousStore = BackupPasswords.replaceForTest(_FakePasswordStore());
+    secrets = _FakeSecrets();
+    previousSecrets = SecureSecrets.replaceForTest(secrets);
     BackupService.debugStorageFreeBytes = (_) async => 1 << 40;
     BackupService.debugAppVersion = () async => const AppVersion(
       versionName: '2.5.1',
@@ -416,6 +451,7 @@ void main() {
     BackupService.debugStorageFreeBytes = null;
     BackupService.debugAppVersion = null;
     BackupPasswords.replaceForTest(previousStore);
+    SecureSecrets.replaceForTest(previousSecrets);
     AlipanClient.resetAuthDebugForTest();
     RustLib.dispose();
   });
@@ -630,6 +666,84 @@ void main() {
     expect(configs.containsKey(kAlipanLastUploadNameKey), isFalse);
     expect(configs.containsKey(kAlipanLastErrorKey), isFalse);
     expect(leftoverUploadDirs(), isEmpty);
+  });
+
+  test('上传期间写库递增：recordUploaded 保留打包前 dirty_seq，下次评估需再上传', () async {
+    configs[kBackupDbDirtySeqKey] = '5';
+    api.onCreateRstarBackupV5 = () {
+      configs[kBackupDbDirtySeqKey] = '6';
+    };
+
+    await BackupService.uploadLatest();
+
+    final synced = await BackupQuickSync.loadLastSyncedId(
+      target: kBackupSyncTargetAlipan,
+    );
+    expect(synced, isNotNull);
+    expect(synced!.dirtySeq, 5);
+    final decision = BackupQuickSync.evaluate(
+      remoteFiles: <CloudFile>[
+        CloudFile(
+          fileId: synced.name,
+          name: synced.name,
+          size: 4,
+          etag: synced.etag,
+        ),
+      ],
+      lastSynced: synced,
+      dirtySeq: await BackupQuickSync.readDirtySeq(),
+      metaSha256ByName: <String, String>{synced.name: synced.sha256},
+    );
+    expect(decision.action, QuickSyncAction.uploadLocal);
+  });
+
+  test('WebDAV 上传期间写库递增：recordUploaded 保留打包前 dirty_seq 并需再上传', () async {
+    final server = await WebDavFixtureServer.start();
+    addTearDown(server.close);
+    HttpOverrides.global = null;
+    final credentials = WebDavCredentials(
+      serverUrl: server.baseUrl,
+      username: 'alice',
+      appPassword: 'app-pass',
+      certificates: <WebDavCertificateInfo>[
+        WebDavCertificateInfo(
+          host: '127.0.0.1',
+          port: server.port,
+          sha256: kWebDavTestCertAFingerprint,
+          startValidityMs: DateTime.utc(2027, 1, 2).millisecondsSinceEpoch,
+          endValidityMs: DateTime.utc(2036, 1, 2).millisecondsSinceEpoch,
+        ),
+      ],
+    );
+    secrets.values[SecureSecretSlots.webdavCred] = jsonEncode(
+      credentials.toJson(),
+    );
+    configs[kBackupDbDirtySeqKey] = '5';
+    api.onCreateRstarBackupV5 = () {
+      configs[kBackupDbDirtySeqKey] = '6';
+    };
+
+    await BackupService.uploadLatestWebDav();
+
+    final synced = await BackupQuickSync.loadLastSyncedId(
+      target: kBackupSyncTargetWebDav,
+    );
+    expect(synced, isNotNull);
+    expect(synced!.dirtySeq, 5);
+    final decision = BackupQuickSync.evaluate(
+      remoteFiles: <CloudFile>[
+        CloudFile(
+          fileId: synced.name,
+          name: synced.name,
+          size: 4,
+          etag: synced.etag,
+        ),
+      ],
+      lastSynced: synced,
+      dirtySeq: await BackupQuickSync.readDirtySeq(),
+      metaSha256ByName: <String, String>{synced.name: synced.sha256},
+    );
+    expect(decision.action, QuickSyncAction.uploadLocal);
   });
 
   test('uploadLatest 空间不足：写包/建临时目录/上传前失败', () async {

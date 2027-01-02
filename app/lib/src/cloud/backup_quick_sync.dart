@@ -14,6 +14,12 @@ const String kBackupLastAttemptMsKey = 'backup_last_attempt_ms';
 /// 上次成功同步到云端的快照 ID（JSON：文件名 + etag/sha256 + dirty_seq）。
 const String kBackupLastSyncedIdKey = 'backup_last_synced_id';
 
+/// 阿里云盘快速同步游标标识。
+const String kBackupSyncTargetAlipan = 'alipan';
+
+/// WebDAV 快速同步游标标识。
+const String kBackupSyncTargetWebDav = 'webdav';
+
 /// 写库递增序号（Rust 写门在每次实际写账本后递增）。
 const String kBackupDbDirtySeqKey = 'backup_db_dirty_seq';
 
@@ -141,34 +147,72 @@ class BackupQuickSync {
     }
   }
 
-  /// 读取上次同步 ID。
-  static Future<BackupSyncedId?> loadLastSyncedId() async {
+  /// 读取指定云目标的上次同步 ID。
+  ///
+  /// 旧版本只写单个快照对象；兼容读把该对象作为未分目标前的游标。
+  static Future<BackupSyncedId?> loadLastSyncedId({
+    String target = kBackupSyncTargetAlipan,
+  }) async {
     try {
-      return BackupSyncedId.decode(
+      return _decodeForTarget(
         await getConfig(key: kBackupLastSyncedIdKey),
+        target,
       );
     } catch (_) {
       return null;
     }
   }
 
-  /// 上传成功后记录云端快照 ID + 当前写库序号。
+  /// 上传成功后按目标记录云端快照 ID + 打包前的写库序号。
   static Future<void> recordUploaded({
+    String target = kBackupSyncTargetAlipan,
     required String name,
     String etag = '',
     String sha256 = '',
     int? dirtySeq,
   }) async {
     final seq = dirtySeq ?? await readDirtySeq();
-    await setConfig(
-      key: kBackupLastSyncedIdKey,
-      value: BackupSyncedId(
-        name: name,
-        etag: etag,
-        sha256: sha256,
-        dirtySeq: seq,
-      ).encode(),
-    );
+    final normalized = _normalizeTarget(target);
+    final cursors = <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(await getConfig(key: kBackupLastSyncedIdKey));
+      if (decoded is Map && !decoded.containsKey('name')) {
+        for (final entry in decoded.entries) {
+          cursors[entry.key.toString()] = entry.value;
+        }
+      }
+    } catch (_) {
+      // 旧单对象/损坏值在首次写入时升级为目标映射。
+    }
+    cursors[normalized] = <String, dynamic>{
+      'name': name,
+      if (etag.isNotEmpty) 'etag': etag,
+      if (sha256.isNotEmpty) 'sha256': sha256,
+      'dirty_seq': seq,
+    };
+    await setConfig(key: kBackupLastSyncedIdKey, value: jsonEncode(cursors));
+  }
+
+  static String _normalizeTarget(String target) =>
+      target == kBackupSyncTargetWebDav
+      ? kBackupSyncTargetWebDav
+      : kBackupSyncTargetAlipan;
+
+  static BackupSyncedId? _decodeForTarget(String raw, String target) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is! Map) return null;
+      if (decoded.containsKey('name')) return BackupSyncedId.decode(text);
+      final entry = decoded[_normalizeTarget(target)];
+      if (entry == null) return null;
+      if (entry is String) return BackupSyncedId.decode(entry);
+      if (entry is Map) return BackupSyncedId.decode(jsonEncode(entry));
+      return null;
+    } on FormatException {
+      return null;
+    }
   }
 
   /// 从云端文件列表选最新快照（按文件名内嵌 UTC 时间戳，同秒按完整名；

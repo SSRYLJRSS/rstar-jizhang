@@ -700,16 +700,11 @@ class _CloudPageState extends State<CloudPage> {
     }
     try {
       await _photoSync.setEnabled(enabled);
-      if (enabled) {
-        unawaited(
-          _photoSync
-              .syncNow(confirmDeletes: _confirmPhotoDelete)
-              .catchError((Object _) => null),
-        );
-      }
     } catch (e) {
       _toast(userError(e, s, fallback: s.settingsSaveFailed));
+      return;
     }
+    if (enabled) await _syncPhotosNow();
   }
 
   Future<void> _syncPhotosNow() async {
@@ -718,37 +713,42 @@ class _CloudPageState extends State<CloudPage> {
       _toast(s.alipanErrorNetworkDisabled);
       return;
     }
-    PhotoSyncResult? result;
-    final controller = _photoSync;
-    if (controller is PhotoSyncService) {
-      var outcome = await controller.syncNowWithNetwork(
-        confirmDeletes: _confirmPhotoDelete,
-      );
-      if (outcome.needsWifiConfirmation) {
-        if (!mounted || !await _confirmCellularUpload(s)) return;
-        outcome = await controller.syncNowWithNetwork(
+    try {
+      PhotoSyncResult? result;
+      final controller = _photoSync;
+      if (controller is PhotoSyncService) {
+        var outcome = await controller.syncNowWithNetwork(
           confirmDeletes: _confirmPhotoDelete,
-          allowCellular: true,
         );
+        if (outcome.needsWifiConfirmation) {
+          if (!mounted || !await _confirmCellularUpload(s)) return;
+          outcome = await controller.syncNowWithNetwork(
+            confirmDeletes: _confirmPhotoDelete,
+            allowCellular: true,
+          );
+        }
+        result = outcome.result;
+      } else {
+        result = await controller.syncNow(confirmDeletes: _confirmPhotoDelete);
       }
-      result = outcome.result;
-    } else {
-      result = await controller.syncNow(confirmDeletes: _confirmPhotoDelete);
-    }
-    if (!mounted) return;
-    if (result != null) {
-      _toast(s.photoSyncDone);
-      return;
-    }
-    final status = _photoSync.status.value;
-    if (status.offlineQueued) {
-      _toast(s.photoSyncOfflineQueued);
-    } else if (status.lastError.isNotEmpty) {
-      // 落盘值已由同步服务本地化；只对仍带机器前缀/旧版原文的旧值再映射一次，
-      // 其余按原样展示，避免英文 locale 被二次兜底成通用失败。
-      _toast(userError(status.lastError, s, fallback: status.lastError));
-    } else {
-      _toast(s.photoSyncFailed);
+      if (!mounted) return;
+      if (result != null) {
+        _toast(s.photoSyncDone);
+        return;
+      }
+      final status = _photoSync.status.value;
+      if (status.offlineQueued) {
+        _toast(s.photoSyncOfflineQueued);
+      } else if (status.lastError.isNotEmpty) {
+        // 落盘值已由同步服务本地化；只对仍带机器前缀/旧版原文的旧值再映射一次，
+        // 其余按原样展示，避免英文 locale 被二次兜底成通用失败。
+        _toast(userError(status.lastError, s, fallback: status.lastError));
+      } else {
+        _toast(s.photoSyncFailed);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      _toast(userError(e, s, fallback: s.photoSyncFailed));
     }
   }
 

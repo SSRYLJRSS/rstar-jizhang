@@ -445,11 +445,10 @@ class BackupService {
     }
   }
 
-  /// 自动云上传兼容入口：按统一设置（兼容旧 `alipan_upload_mode`）决定节奏。
+  /// 自动云上传兼容入口：读取统一设置后委托 [tryAutoCloudUpload]。
   ///
-  /// - `instant`：每笔账后调用（`backup_quick_sync`），成功 5 秒 / 失败 30 秒短退避；
-  /// - 非 `instant`：App 启动/回前台调用，距上次成功 ≥ 24h 才传，失败 15 分钟退避；
-  /// - 自动路径在 `backup_wifi_only` 开启时只允许非计费 Wi-Fi；跳过零状态写入。
+  /// 快速同步开启时云上传只由 `BackupCoordinator.runQuickSyncIfEnabled()` 的
+  /// 快照 ID 比较驱动，旧即时入口不再绕过该检查。
   static Future<void> maybeCloudUpload({required bool instant}) async {
     if (!await _networkAllowed()) return;
     BackupSettings settings;
@@ -488,9 +487,8 @@ class BackupService {
       if (network != BackupNetworkDecision.allowed) {
         return const CloudAutoOutcome();
       }
-      // 快速同步（兼容旧 instant）才响应记账后的即时触发；统一自动间隔
-      // 由 BackupCoordinator 在启动/回前台检查。
-      if (instant && !settings.quickSync) return const CloudAutoOutcome();
+      // 快速同步开启时只能先比较云端快照 ID；旧即时触发不再直接上传。
+      if (settings.quickSync || instant) return const CloudAutoOutcome();
       final s = _strings();
       if (await AlipanClient.needsReauth()) {
         wroteError = s.alipanNeedsReauth;
@@ -532,7 +530,8 @@ class BackupService {
           return const CloudAutoOutcome();
         }
       } else {
-        if (lastSuccess > 0 && now - lastSuccess < 24 * 3600 * 1000) {
+        final intervalMs = settings.autoBackupIntervalHours * 3600 * 1000;
+        if (lastSuccess > 0 && now - lastSuccess < intervalMs) {
           return const CloudAutoOutcome();
         }
         if (failedSinceSuccess &&
@@ -595,6 +594,7 @@ class BackupService {
     var attemptRecorded = false;
     var networkDisabled = false;
     try {
+      final uploadDirtySeq = await BackupQuickSync.readDirtySeq();
       final password = await _resolveCloudUploadPassword();
       final appVersion = await _resolveAppVersion();
       final identity = await _resolveIdentity();
@@ -657,8 +657,10 @@ class BackupService {
       await _guardCloud();
       try {
         await BackupQuickSync.recordUploaded(
+          target: kBackupSyncTargetAlipan,
           name: uploaded.name,
           sha256: sha256,
+          dirtySeq: uploadDirtySeq,
         );
       } catch (_) {
         // 同步游标落盘失败不得覆盖已成功上传。
@@ -753,6 +755,7 @@ class BackupService {
     final now = _nowMs();
     Directory? work;
     try {
+      final uploadDirtySeq = await BackupQuickSync.readDirtySeq();
       final password = await _resolveCloudUploadPassword();
       final appVersion = await _resolveAppVersion();
       final identity = await _resolveIdentity();
@@ -835,9 +838,11 @@ class BackupService {
       }
       try {
         await BackupQuickSync.recordUploaded(
+          target: kBackupSyncTargetWebDav,
           name: uploaded.name,
           etag: uploaded.etag,
           sha256: sha256,
+          dirtySeq: uploadDirtySeq,
         );
       } catch (_) {
         // 游标落盘失败不推翻上传结果。

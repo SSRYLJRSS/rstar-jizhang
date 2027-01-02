@@ -155,19 +155,30 @@ class _FakeWebDav implements WebDavBackend {
   final List<String> deletedFiles = <String>[];
   final List<String> deletedMeta = <String>[];
   final Map<String, String> metaContents = <String, String>{};
+  Object? listRootError;
+  Object? listV5Error;
+  Object? listV5MetaError;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   @override
-  Future<List<CloudFile>> listBackupFiles() async => root;
+  Future<List<CloudFile>> listBackupFiles() async {
+    if (listRootError != null) throw listRootError!;
+    return root;
+  }
 
   @override
-  Future<List<CloudFile>> listV5BackupFiles() async => v5;
+  Future<List<CloudFile>> listV5BackupFiles() async {
+    if (listV5Error != null) throw listV5Error!;
+    return v5;
+  }
 
   @override
-  Future<List<CloudFile>> listV5MetaFiles() async =>
-      meta.map((file) => file).toList(growable: false);
+  Future<List<CloudFile>> listV5MetaFiles() async {
+    if (listV5MetaError != null) throw listV5MetaError!;
+    return meta.map((file) => file).toList(growable: false);
+  }
 
   @override
   Future<void> deleteFile(String fileId) async {
@@ -576,6 +587,75 @@ void main() {
         ),
       );
       expect(target.targetId, 'webdav');
+    });
+
+    test('WebDavRetentionTarget：meta/v5/旧根列表失败 fail-closed，零删除且不重写 min-app-version', () async {
+      final fake = _FakeWebDav();
+      final lockedName = _autoName(1, 1);
+      final lockedBase = lockedName.substring(0, lockedName.length - 6);
+      fake.root = const <CloudFile>[
+        CloudFile(fileId: 'root-db', name: 'rstar-20250101-000000.db', size: 1),
+      ];
+      fake.v5 = <CloudFile>[
+        for (var day = 1; day <= 4; day++)
+          CloudFile(fileId: 'v5-a$day', name: _autoName(1, day), size: 1),
+      ];
+      fake.meta = <CloudFile>[
+        CloudFile(
+          fileId: 'v5/meta/$lockedBase.lock',
+          name: '$lockedBase.lock',
+          size: 1,
+        ),
+      ];
+      final target = WebDavRetentionTarget(fake);
+
+      // meta 列表失败：无法确认锁定集合时必须抛错，不能删任何自动备份。
+      fake.listV5MetaError = StateError('meta list failed');
+      await expectLater(
+        RetentionEngine.sweep(
+          target: target,
+          settings: const BackupSettings(retentionCount: 2),
+          nowMs: DateTime.utc(2026, 1, 10).millisecondsSinceEpoch,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(fake.deletedFiles, isEmpty);
+      expect(fake.deletedMeta, isEmpty);
+      expect(fake.v5.map((f) => f.name), contains(lockedName));
+      await expectLater(
+        target.writeMinAppVersionIfAbsent('9.9.9'),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        fake.metaContents.containsKey(kBackupMinAppVersionFileName),
+        isFalse,
+      );
+
+      // v5 列表失败：不得把空结果当完整集合去清理旧根。
+      fake.listV5MetaError = null;
+      fake.listV5Error = StateError('v5 list failed');
+      await expectLater(
+        RetentionEngine.sweep(
+          target: target,
+          settings: const BackupSettings(retentionCount: 2),
+          nowMs: DateTime.utc(2026, 1, 10).millisecondsSinceEpoch,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(fake.deletedFiles, isEmpty);
+
+      // 旧根列表失败同样 fail-closed。
+      fake.listV5Error = null;
+      fake.listRootError = StateError('root list failed');
+      await expectLater(
+        RetentionEngine.sweep(
+          target: target,
+          settings: const BackupSettings(retentionCount: 2),
+          nowMs: DateTime.utc(2026, 1, 10).millisecondsSinceEpoch,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(fake.deletedFiles, isEmpty);
     });
   });
 }

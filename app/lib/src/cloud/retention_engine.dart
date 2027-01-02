@@ -533,9 +533,9 @@ class WebDavRetentionTarget implements RetentionTarget {
 
   @override
   Future<List<RetentionEntry>> listEntries() async {
-    final root = await _safeList(backend.listBackupFiles);
-    final v5 = await _safeList(backend.listV5BackupFiles);
-    final meta = await _safeList(backend.listV5MetaFiles);
+    final root = await backend.listBackupFiles();
+    final v5 = await backend.listV5BackupFiles();
+    final meta = await backend.listV5MetaFiles();
     final lockBases = _lockBasesFromNames(meta.map((f) => f.name));
     final out = <RetentionEntry>[];
     for (final file in root) {
@@ -574,14 +574,6 @@ class WebDavRetentionTarget implements RetentionTarget {
     return out;
   }
 
-  Future<List<T>> _safeList<T>(Future<List<T>> Function() load) async {
-    try {
-      return await load();
-    } catch (_) {
-      return <T>[];
-    }
-  }
-
   @override
   Future<void> deleteEntry(RetentionEntry entry) async {
     if (entry.isLegacy || entry.isLocked || !entry.isAuto) {
@@ -613,7 +605,7 @@ class WebDavRetentionTarget implements RetentionTarget {
 
   @override
   Future<void> writeMinAppVersionIfAbsent(String appVersion) async {
-    final meta = await _safeList(backend.listV5MetaFiles);
+    final meta = await backend.listV5MetaFiles();
     if (meta.any((f) => f.name == kBackupMinAppVersionFileName)) return;
     await backend.writeV5MetaText(
       name: kBackupMinAppVersionFileName,

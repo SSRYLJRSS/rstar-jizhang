@@ -1140,14 +1140,14 @@ void main() {
       AlipanClient.debugTransport = transport;
       BackupService.debugStorageFreeBytes = (_) async => 1 << 40;
       api.configs[kAlipanAuto] = '1';
-      api.configs[kAlipanUploadModeKey] = kAlipanUploadInstant;
+      api.configs[kAlipanUploadModeKey] = kAlipanUploadDaily;
       api.configs[kBackupLastMsKey] = '0';
 
       // 无口令无 ack：跳过并提示设置口令，不发起上传。
       BackupPasswords.replaceForTest(
         _FakePasswordStore(has: false, password: null),
       );
-      await BackupService.maybeCloudUpload(instant: true);
+      await BackupService.maybeCloudUpload(instant: false);
       expect(api.rstarCalls, isEmpty);
       expect(transport.created, isEmpty);
       expect(
@@ -1159,7 +1159,7 @@ void main() {
       // 已持久化 ack：明文 external_sync 上传。
       api.configs[kCloudPlainUploadAckKey] = '1';
       api.configs.remove(kAlipanLastErrorKey);
-      await BackupService.maybeCloudUpload(instant: true);
+      await BackupService.maybeCloudUpload(instant: false);
       expect(api.rstarCalls.single.password, isNull);
       expect(
         transport.created.where((n) => n.endsWith('.rstar')),
@@ -1171,7 +1171,7 @@ void main() {
       transport.created.clear();
       api.configs[kAlipanLastAttemptMsKey] = '0';
       BackupPasswords.replaceForTest(_FakePasswordStore(throwOnStatus: true));
-      await BackupService.maybeCloudUpload(instant: true);
+      await BackupService.maybeCloudUpload(instant: false);
       expect(api.rstarCalls, isEmpty);
       expect(transport.created, isEmpty);
       expect(

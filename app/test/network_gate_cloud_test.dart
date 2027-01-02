@@ -397,7 +397,7 @@ void main() {
       kAlipanFolderId: 'folder',
       kAlipanKeep: '5',
       kAlipanAuto: '1',
-      kAlipanUploadModeKey: kAlipanUploadInstant,
+      kAlipanUploadModeKey: kAlipanUploadDaily,
     });
     RustLib.initMock(api: api);
     AlipanClient.debugConfigs = <String, String>{
@@ -504,7 +504,7 @@ void main() {
     useNetworkGateForTest(enabled: false);
     final before = Map<String, String>.from(api.values);
 
-    await BackupService.maybeCloudUpload(instant: true);
+    await BackupService.maybeCloudUpload(instant: false);
 
     expect(api.values, before);
     expect(api.writes, isEmpty);
@@ -522,7 +522,7 @@ void main() {
         }
       };
 
-      await BackupService.maybeCloudUpload(instant: true);
+      await BackupService.maybeCloudUpload(instant: false);
 
       expect(api.values.containsKey(kAlipanLastAttemptMsKey), isFalse);
       expect(api.values.containsKey(kAlipanLastErrorKey), isFalse);
@@ -532,7 +532,7 @@ void main() {
 
       transport.onPost = null;
       NetworkGate.instance.overrideForTest(enabled: true);
-      await BackupService.maybeCloudUpload(instant: true);
+      await BackupService.maybeCloudUpload(instant: false);
       expect(transport.posts.length, greaterThan(postsAfterClose));
       expect(api.values[kAlipanLastAttemptMsKey], isNotEmpty);
       expect(api.values[kAlipanLastUploadMsKey], isNotEmpty);
@@ -543,7 +543,7 @@ void main() {
     'BackupService.maybeCloudUpload 在途翻转：保留已有旧 attempt，重开后下一轮不被误退避',
     () async {
       useNetworkGateForTest();
-      final oldAttempt = DateTime.now().millisecondsSinceEpoch - 60000;
+      final oldAttempt = DateTime.now().millisecondsSinceEpoch - 16 * 60 * 1000;
       api.values[kAlipanLastAttemptMsKey] = '$oldAttempt';
       transport.rapid = false;
       transport.onPost = (path) {
@@ -552,7 +552,7 @@ void main() {
         }
       };
 
-      await BackupService.maybeCloudUpload(instant: true);
+      await BackupService.maybeCloudUpload(instant: false);
 
       expect(api.values[kAlipanLastAttemptMsKey], '$oldAttempt');
       expect(api.values.containsKey(kAlipanLastErrorKey), isFalse);
@@ -562,7 +562,7 @@ void main() {
 
       transport.onPost = null;
       NetworkGate.instance.overrideForTest(enabled: true);
-      await BackupService.maybeCloudUpload(instant: true);
+      await BackupService.maybeCloudUpload(instant: false);
       expect(transport.posts.length, greaterThan(postsAfterClose));
       expect(
         int.parse(api.values[kAlipanLastAttemptMsKey]!),
