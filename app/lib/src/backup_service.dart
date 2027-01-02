@@ -640,6 +640,7 @@ class BackupService {
       final sha256 = shared_sha256.sha256HexOf(
         await uploadedFile.readAsBytes(),
       );
+      var metaWritten = false;
       try {
         await _writeAlipanV5Meta(
           uploaded: uploaded,
@@ -649,6 +650,7 @@ class BackupService {
           identity: identity,
           nowMs: now,
         );
+        metaWritten = true;
       } catch (e) {
         // `.rstar` 已落盘；meta 写失败只记告警，不推翻上传与后续游标刷新。
         debugPrint('[backup] write v5 meta failed: $e');
@@ -668,7 +670,7 @@ class BackupService {
         await BackupQuickSync.recordUploaded(
           target: kBackupSyncTargetAlipan,
           name: uploaded.name,
-          sha256: sha256,
+          sha256: metaWritten ? sha256 : '',
           dirtySeq: uploadDirtySeq,
         );
       } catch (_) {
@@ -839,6 +841,7 @@ class BackupService {
         // min-app-version 缺失不阻断已上传的快照。
         debugPrint('[backup] write v5 min-app-version failed: $e');
       }
+      var metaWritten = false;
       try {
         await backend.writeV5MetaText(
           name: '$base.meta.json',
@@ -856,6 +859,7 @@ class BackupService {
             'domains': named.domains.map((d) => d.name).toList(growable: false),
           }),
         );
+        metaWritten = true;
       } catch (e) {
         // `.rstar` 已落盘；meta 写失败只记告警，不推翻上传与后续游标刷新。
         debugPrint('[backup] write v5 meta failed: $e');
@@ -874,7 +878,7 @@ class BackupService {
           target: kBackupSyncTargetWebDav,
           name: uploaded.name,
           etag: uploaded.etag,
-          sha256: sha256,
+          sha256: metaWritten ? sha256 : '',
           dirtySeq: uploadDirtySeq,
         );
       } catch (_) {

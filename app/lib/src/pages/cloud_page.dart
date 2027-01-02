@@ -11,7 +11,6 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -30,7 +29,6 @@ import '../cloud/photo_sync.dart';
 import '../cloud/photo_sync_service.dart';
 import '../cloud/recovery_coordinator.dart';
 import '../cloud/restore_network_preference.dart';
-import '../cloud/sha256.dart' as shared_sha256;
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
@@ -1010,10 +1008,7 @@ class _CloudPageState extends State<CloudPage> {
       if (!mounted) return;
       if (outcome.committed) {
         if (candidate.kind == CloudRestoreKind.v5Rstar) {
-          await _recordRestoredV5QuickSync(
-            candidate: candidate,
-            downloadedPath: dest,
-          );
+          await _recordRestoredV5QuickSync(candidate: candidate);
         }
         final noticeText = restoreNetworkNoticeText(s, outcome.noticeKey);
         final missingText = outcome.missingPhotoKeys.isEmpty
@@ -1049,22 +1044,16 @@ class _CloudPageState extends State<CloudPage> {
     }
   }
 
-  /// 恢复云端 v5 快照成功后回写快速同步游标：远端快照 ID（含包内容
-  /// SHA-256）与恢复后的当前写库序号，避免下次检查把同一快照再次判为冲突。
+  /// 恢复云端 v5 快照成功后回写快速同步游标：按远端可读 meta 构造快照
+  /// ID（meta 缺失不带 SHA）与恢复后当前写库序号，与快速同步重建的远端
+  /// 快照 ID 对齐，避免下次检查把同一快照再次判为冲突。
   Future<void> _recordRestoredV5QuickSync({
     required CloudRestoreCandidate candidate,
-    required String downloadedPath,
   }) async {
     try {
-      var sha = '';
-      try {
-        final file = File(downloadedPath);
-        if (downloadedPath.isNotEmpty && await file.exists()) {
-          sha = shared_sha256.sha256HexOf(await file.readAsBytes());
-        }
-      } catch (_) {
-        // 摘要重算失败时仍写入文件名/ETag，游标至少指向该快照。
-      }
+      final sha = await BackupCoordinator.instance.readAlipanV5MetaSha256(
+        candidate.ledger.name,
+      );
       await BackupCoordinator.instance.recordRestoredRemote(
         targetId: kBackupSyncTargetAlipan,
         remote: BackupSyncedId(

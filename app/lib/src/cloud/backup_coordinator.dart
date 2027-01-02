@@ -653,6 +653,23 @@ class BackupCoordinator {
     _removeQuickSyncChoice(normalized);
   }
 
+  /// 读取阿里云盘 v5 `<base>.meta.json` 中记录的包 SHA-256；meta 缺失或
+  /// 不可读返回空串。口径与快速同步检查重建远端快照 ID 时一致，避免把
+  /// 远端不可观察的摘要写入游标。
+  Future<String> readAlipanV5MetaSha256(String rstarName) async {
+    final metaName = rstarName.toLowerCase().endsWith('.rstar')
+        ? '${rstarName.substring(0, rstarName.length - 6)}.meta.json'
+        : '$rstarName.meta.json';
+    try {
+      final metaText =
+          await (debugAlipanMetaReader?.call(metaName) ??
+              AlipanCloud().readV5MetaText(metaName));
+      return BackupQuickSync.parseMetaSha256(metaText);
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// 快速同步二选一：用户选择「保留本机覆盖」时立即上传本机快照。
   ///
   /// 成功上传后由上传管线刷新对应目标游标，并只清除该目标待选择状态；

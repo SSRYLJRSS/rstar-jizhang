@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
 import 'package:rstar_flutter/src/backup_settings.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/cloud/backup_coordinator.dart';
 import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
 import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
 import 'package:rstar_flutter/src/cloud/photo_restore_service.dart';
@@ -654,6 +655,8 @@ void main() {
     );
     RecoveryCoordinator.instance.resetForTest();
     PhotoSyncService.instance.resetForTest();
+    BackupCoordinator.instance.resetForTest();
+    BackupCoordinator.instance.debugAlipanMetaReader = (_) async => null;
     for (final entry in root.listSync()) {
       try {
         entry.deleteSync(recursive: true);
@@ -689,6 +692,7 @@ void main() {
     replaceOpenerForTest(previousOpener);
     replaceDirectoryProviderForTest(previousDirProvider);
     resetInflightForTest();
+    BackupCoordinator.instance.resetForTest();
     AlipanClient.resetAuthDebugForTest();
     RustLib.dispose();
   });

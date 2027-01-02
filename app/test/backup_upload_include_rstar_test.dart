@@ -22,6 +22,7 @@ import 'package:rstar_flutter/src/cloud/photo_restore_service.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_service.dart';
 import 'package:rstar_flutter/src/cloud/secure_secret_store.dart';
+import 'package:rstar_flutter/src/cloud/webdav_backend.dart';
 import 'package:rstar_flutter/src/cloud/webdav_credentials.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/cloud_page.dart';
@@ -780,8 +781,19 @@ void main() {
     );
     expect(synced, isNotNull);
     expect(synced!.name, outcome.rstarName);
+    expect(synced.sha256, isEmpty, reason: 'meta 未落盘时不得把远端不可读的摘要写入游标');
     expect(transport.created, contains(outcome.rstarName));
     expect(leftoverUploadDirs(), isEmpty);
+    final decision = BackupQuickSync.evaluate(
+      remoteFiles: <CloudFile>[
+        CloudFile(fileId: 'cloud-rstar-1', name: outcome.rstarName, size: 1),
+      ],
+      lastSynced: synced,
+      dirtySeq: await BackupQuickSync.readDirtySeq(),
+    );
+    expect(decision.action, QuickSyncAction.upToDate);
+    expect(decision.needsUserChoice, isFalse);
+    expect(decision.shouldUploadLocal, isFalse);
   });
 
   test('WebDAV meta 写失败 best-effort：上传仍成功且游标刷新', () async {
@@ -801,7 +813,8 @@ void main() {
     );
     expect(synced, isNotNull);
     expect(synced!.name, outcome.rstarName);
-    expect(synced.sha256, isNotEmpty);
+    expect(synced.sha256, isEmpty, reason: 'meta 未落盘时不得把远端不可读的摘要写入游标');
+    expect(synced.etag, isNotEmpty);
     expect(
       server.files.keys.any((k) => k.endsWith('/v5/${outcome.rstarName}')),
       isTrue,
@@ -811,6 +824,18 @@ void main() {
       isFalse,
       reason: '注入 meta PUT 500 后不应落盘 meta',
     );
+    final backend = WebDavBackend.fromCredentials(
+      _webdavCredentialsFor(server),
+    );
+    final remoteFiles = await backend.listV5BackupFiles();
+    final decision = BackupQuickSync.evaluate(
+      remoteFiles: remoteFiles,
+      lastSynced: synced,
+      dirtySeq: await BackupQuickSync.readDirtySeq(),
+    );
+    expect(decision.action, QuickSyncAction.upToDate);
+    expect(decision.needsUserChoice, isFalse);
+    expect(decision.shouldUploadLocal, isFalse);
   });
 
   test('uploadLatestWebDav 独立防重入：并发调用仅一次上传，完成后释放锁', () async {

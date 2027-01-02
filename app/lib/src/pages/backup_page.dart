@@ -23,7 +23,6 @@ import '../cloud/backup_records.dart';
 import '../cloud/cloud_restore.dart';
 import '../cloud/cloud_restore_temp.dart';
 import '../cloud/recovery_coordinator.dart';
-import '../cloud/sha256.dart' as shared_sha256;
 import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
@@ -998,10 +997,7 @@ class _BackupPageState extends State<BackupPage> {
           cloudPasswordHint: true,
         );
         if (result.ok && isValidRstarBackupName(record.name)) {
-          await _recordRestoredCloudQuickSync(
-            name: record.name,
-            downloadedPath: dest,
-          );
+          await _recordRestoredCloudQuickSync(name: record.name);
         }
         return result;
       }
@@ -1022,22 +1018,12 @@ class _BackupPageState extends State<BackupPage> {
     }
   }
 
-  /// 云端 `.rstar` 恢复提交成功后回写阿里云盘快速同步游标：远端快照 ID
-  /// （包内容 SHA-256）与恢复后的当前写库序号，避免下次检查重复弹二选一。
-  Future<void> _recordRestoredCloudQuickSync({
-    required String name,
-    required String downloadedPath,
-  }) async {
+  /// 云端 `.rstar` 恢复提交成功后回写阿里云盘快速同步游标：按远端可读
+  /// meta 构造快照 ID（meta 缺失不带 SHA）与恢复后当前写库序号，与快速
+  /// 同步重建的远端快照 ID 对齐，避免下次检查重复弹二选一。
+  Future<void> _recordRestoredCloudQuickSync({required String name}) async {
     try {
-      var sha = '';
-      try {
-        final downloaded = File(downloadedPath);
-        if (await downloaded.exists()) {
-          sha = shared_sha256.sha256HexOf(await downloaded.readAsBytes());
-        }
-      } catch (_) {
-        // 摘要重算失败时仍写入文件名，游标至少指向该快照。
-      }
+      final sha = await BackupCoordinator.instance.readAlipanV5MetaSha256(name);
       await BackupCoordinator.instance.recordRestoredRemote(
         targetId: kBackupSyncTargetAlipan,
         remote: BackupSyncedId(name: name, sha256: sha),

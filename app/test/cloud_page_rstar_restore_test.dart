@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/cloud/backup_coordinator.dart';
 import 'package:rstar_flutter/src/cloud/backup_quick_sync.dart';
 import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
 import 'package:rstar_flutter/src/cloud/photo_restore_service.dart';
@@ -264,6 +265,8 @@ void main() {
     );
     RecoveryCoordinator.instance.resetForTest();
     PhotoSyncService.instance.resetForTest();
+    BackupCoordinator.instance.resetForTest();
+    BackupCoordinator.instance.debugAlipanMetaReader = (_) async => null;
     AlipanClient.debugConfigs = <String, String>{
       kAlipanTokenBundle:
           '{"access":"a","refresh":"r","expires_ms":0,"needs_reauth":false}',
@@ -279,11 +282,14 @@ void main() {
     replaceOpenerForTest(previousOpener);
     replaceDirectoryProviderForTest(previousDirProvider);
     resetInflightForTest();
+    BackupCoordinator.instance.resetForTest();
     AlipanClient.resetAuthDebugForTest();
     RustLib.dispose();
   });
 
-  testWidgets('v5 .rstar 候选显示分类/大小，恢复走 .rstar 管线并清理临时副本', (tester) async {
+  testWidgets('v5 .rstar 候选显示分类/大小，无 meta 恢复走 .rstar 管线且下次检查 upToDate', (
+    tester,
+  ) async {
     _tall(tester);
     final api = _FakeCloudApi();
     RustLib.initMock(api: api);
@@ -349,6 +355,26 @@ void main() {
       contains('rstar-20260102-000000.rstar'),
       reason: '恢复云端 v5 快照成功后回写快速同步游标',
     );
+    final synced = await BackupQuickSync.loadLastSyncedId(
+      target: kBackupSyncTargetAlipan,
+    );
+    expect(synced, isNotNull);
+    expect(synced!.name, 'rstar-20260102-000000.rstar');
+    expect(synced.sha256, isEmpty, reason: '远端无 meta 时不得写入本地重算的 SHA-256');
+    final decision = BackupQuickSync.evaluate(
+      remoteFiles: <CloudFile>[
+        CloudFile(
+          fileId: 'v5-rstar-1',
+          name: synced.name,
+          size: 2048,
+          etag: synced.etag,
+        ),
+      ],
+      lastSynced: synced,
+      dirtySeq: await BackupQuickSync.readDirtySeq(),
+    );
+    expect(decision.action, QuickSyncAction.upToDate);
+    expect(decision.needsUserChoice, isFalse);
   });
 
   testWidgets('v5 .rstar 预览取消：取消票据、不提交、清理临时副本', (tester) async {
