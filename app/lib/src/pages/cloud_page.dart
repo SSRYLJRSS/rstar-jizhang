@@ -331,10 +331,22 @@ class _CloudPageState extends State<CloudPage> {
   }
 
   Future<CloudSnapshot> _loadFromBridge() async {
-    final s = stringsOf(context);
     // 历史遗留的待交换码一律丢弃：每次连接都走一次全新的授权会话，
     // 避免旧 code 配新 verifier 导致 InvalidCode（授权只有一次机会）。
     await PlatformChannel.takePendingAuthCode();
+    if (!mounted) {
+      return const CloudSnapshot(
+        connected: false,
+        files: <AlipanFile>[],
+        auto: false,
+        keep: 5,
+        localFiles: <BackupFileDto>[],
+        localLastMs: 0,
+      );
+    }
+    // initState 触发的首载在首个 await 前不可依赖 Localizations context，
+    // 让出一次后再读取文案，并把后续失败走既有 userError 映射。
+    final s = stringsOf(context);
     final connected = await AlipanClient.connected();
     final needsReauth = await AlipanClient.needsReauth();
     final lastError = await getConfig(key: kAlipanLastErrorKey);

@@ -499,8 +499,11 @@ class _BackupPageState extends State<BackupPage> {
   }
 
   Future<CloudSummary> _loadCloudFromBridge() async {
-    final s = stringsOf(context);
     final configured = await AlipanClient.configured();
+    if (!mounted) return const CloudSummary();
+    // initState 触发的首载在首个 await 前不可依赖 Localizations context，
+    // 让出一次后再读取文案，并把后续失败走既有 userError 映射。
+    final s = stringsOf(context);
     final connected = await AlipanClient.connected();
     final needsReauth = await AlipanClient.needsReauth();
     final lastError = await getConfig(key: kAlipanLastErrorKey);
