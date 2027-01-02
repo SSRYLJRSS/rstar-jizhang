@@ -196,7 +196,7 @@ void main() {
         ),
       );
       await tester.pump();
-      _expectCompactHeader(tester, s.drawerBackup);
+      _expectCompactHeader(tester, s.backupSyncTitle);
       gate.complete(_backupSnapshot());
       await tester.pumpAndSettle();
     });
@@ -212,7 +212,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      _expectCompactHeader(tester, s.drawerBackup);
+      _expectCompactHeader(tester, s.backupSyncTitle);
     });
 
     testWidgets('主分支：紧凑 AppBar 标题、16dp 外边距且无正文大标题', (tester) async {
@@ -225,7 +225,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      _expectCompactHeader(tester, s.drawerBackup);
+      _expectCompactHeader(tester, s.backupSyncTitle);
       _expectMainPadding16(tester);
     });
   });
@@ -245,7 +245,7 @@ void main() {
       final gate = Completer<CloudSnapshot>();
       await tester.pumpWidget(_app(CloudPage(loadSnapshot: () => gate.future)));
       await tester.pump();
-      _expectCompactHeader(tester, s.backupCloudTitle);
+      _expectCompactHeader(tester, s.cloudTargetsTitle);
       gate.complete(emptySnap);
       await tester.pumpAndSettle();
     });
@@ -260,7 +260,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      _expectCompactHeader(tester, s.backupCloudTitle);
+      _expectCompactHeader(tester, s.cloudTargetsTitle);
     });
 
     testWidgets('主分支：紧凑 AppBar 标题、16dp 外边距且无正文大标题', (tester) async {
@@ -268,7 +268,7 @@ void main() {
         _app(CloudPage(loadSnapshot: () async => emptySnap)),
       );
       await tester.pumpAndSettle();
-      _expectCompactHeader(tester, s.backupCloudTitle);
+      _expectCompactHeader(tester, s.cloudTargetsTitle);
       _expectMainPadding16(tester);
     });
   });

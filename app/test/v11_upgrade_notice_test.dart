@@ -125,7 +125,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    expect(find.byKey(const Key('backup-upgrade-notice')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('backup-help')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text(RstarStringsZh().backupUpgradeNotice), findsOneWidget);
     expect(RstarStringsZh().backupUpgradeNotice, contains('升级前请先备份'));
   });

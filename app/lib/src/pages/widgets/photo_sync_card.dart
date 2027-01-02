@@ -1,7 +1,7 @@
-// 冻结区块：照片同步卡（行为与 key 固定，云页重排布局时原样复用）。
+// 精简照片同步卡（B4）：一行简报 + 开关 + 立即同步；进度/错误/离线排队按需展开。
 //
-// 覆盖：开关（`photo-sync-switch`）、三类计数、上次时间、错误、离线排队、
-// 进度与「立即同步」（`photo-sync-now`）。
+// 保留 `photo-sync-switch` 与 `photo-sync-now` 两个稳定 key；云端仅增量同步
+// 明细原图，成员头像只随本机 `.rstar`。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -55,8 +55,9 @@ class PhotoSyncCard extends StatelessWidget {
           GroupedListTile(
             icon: Icons.photo_library_outlined,
             iconColor: neutral,
-            title: s.photoSyncTitle,
-            subtitle: s.photoSyncEnableHint,
+            title: s.cloudPhotoCardTitle,
+            subtitle: s.cloudPhotoCardHint,
+            subtitleMaxLines: 3,
             trailing: Switch(
               key: const Key('photo-sync-switch'),
               value: status.enabled,
@@ -64,40 +65,49 @@ class PhotoSyncCard extends StatelessWidget {
             ),
           ),
           _divider(context),
-          GroupedListTile(
-            icon: Icons.check_circle_outline,
-            iconColor: neutral,
-            title: s.photoSyncStatusSynced(status.synced),
-          ),
-          _divider(context),
-          GroupedListTile(
-            icon: Icons.cloud_upload_outlined,
-            iconColor: neutral,
-            title: s.photoSyncStatusPending(status.pending),
-          ),
-          _divider(context),
-          GroupedListTile(
-            icon: Icons.delete_outline,
-            iconColor: neutral,
-            title: s.photoSyncStatusPendingDelete(status.pendingDeletes),
-          ),
-          _divider(context),
-          GroupedListTile(
-            icon: Icons.schedule_outlined,
-            iconColor: neutral,
-            title: s.photoSyncLastAt,
-            trailing: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 112),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Text(
-                  status.lastMs > 0
-                      ? localMmddHhmm(status.lastMs)
-                      : s.photoSyncNever,
-                  style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s8,
+              Tokens.s16,
+              Tokens.s4,
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    s.cloudPhotoBriefSynced(status.synced, status.pending),
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
                 ),
-              ),
+                if (status.pendingDeletes > 0) ...<Widget>[
+                  const SizedBox(width: Tokens.s8),
+                  Text(
+                    s.photoSyncStatusPendingDelete(status.pendingDeletes),
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              0,
+              Tokens.s16,
+              Tokens.s4,
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    status.lastMs > 0
+                        ? '${s.photoSyncLastAt}：${localMmddHhmm(status.lastMs)}'
+                        : s.photoSyncNever,
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                ),
+              ],
             ),
           ),
           if (status.lastError.isNotEmpty) ...<Widget>[
@@ -107,6 +117,7 @@ class PhotoSyncCard extends StatelessWidget {
               iconColor: theme.colorScheme.error,
               title: s.photoSyncFailed,
               subtitle: status.lastError,
+              subtitleMaxLines: 3,
             ),
           ],
           if (status.offlineQueued) ...<Widget>[

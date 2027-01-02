@@ -361,8 +361,18 @@ void main() {
       expect(find.textContaining('Last backup failed'), findsOneWidget);
       expect(find.textContaining('disk full'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
-      // 频率显示真实配置值（每 3 天）
-      expect(find.text('Every 3 days'), findsOneWidget);
+      // 统一策略摘要显示真实配置值（72h → 3 days）
+      final en = RstarStringsEn();
+      expect(
+        find.text(
+          en.backupPolicySummary(
+            en.backupIntervalDayLabel(3),
+            en.backupRetentionCountShort(5),
+            en.backupPasswordNotSetShort,
+          ),
+        ),
+        findsOneWidget,
+      );
       // 空列表有真实动作
       expect(find.widgetWithText(FilledButton, 'Back up now'), findsWidgets);
     });
@@ -417,48 +427,6 @@ void main() {
       expect(captured, isNull);
     });
 
-    testWidgets('设置密码：未勾选不能保存，勾选后写入密码门面', (tester) async {
-      _tallSurface(tester);
-      final store = _FakePasswordStore(null);
-      await tester.pumpWidget(
-        _app(
-          BackupPage(
-            loadSnapshot: () async => const BackupSnapshot(
-              dir: '/tmp/backups',
-              files: <BackupFileDto>[],
-              auto: false,
-              intervalHours: 24,
-              keep: 5,
-              lastMs: 0,
-            ),
-            loadCloud: () async => _noCloud(),
-            passwordStore: store,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('backup-password-action')));
-      await tester.pumpAndSettle();
-      expect(find.text('Set backup password'), findsOneWidget);
-
-      final save = find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.widgetWithText(FilledButton, 'Save'),
-      );
-      expect(tester.widget<FilledButton>(save).onPressed, isNull);
-
-      await tester.enterText(find.byType(TextField).at(0), 'pwd12345');
-      await tester.enterText(find.byType(TextField).at(1), 'pwd12345');
-      await tester.tap(find.byType(Checkbox));
-      await tester.pump();
-      expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
-
-      await tester.tap(save);
-      await tester.pumpAndSettle();
-      expect(store.password, 'pwd12345');
-    });
-
     testWidgets('已设置密码时立即备份使用已保存密码', (tester) async {
       _tallSurface(tester);
       final store = _FakePasswordStore('pwd12345');
@@ -487,7 +455,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('Set (stored on this device, viewable)'),
+        find.textContaining(RstarStringsEn().backupPasswordSetShort),
         findsOneWidget,
       );
       final action = find.descendant(
@@ -622,11 +590,13 @@ void main() {
       expect(find.textContaining('Legacy folder'), findsNothing);
 
       final menus = find.byType(PopupMenuButton<String>);
-      expect(menus, findsOneWidget);
-      await tester.tap(menus);
+      expect(menus, findsNWidgets(2));
+      await tester.tap(
+        find.byKey(const Key('backup-record-menu-rstar-20200101-000000.rstar')),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Restore'), findsWidgets);
-      expect(find.text('Delete'), findsOneWidget);
+      expect(find.text(RstarStringsEn().backupDeleteAction), findsOneWidget);
     });
   });
 
@@ -659,11 +629,15 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
 
-      // 云盘页不再重复本地备份状态；账号与最新云端备份分区呈现。
+      const en = RstarStringsEn();
+      // 云盘页不再重复本地备份状态；连接态、上传与照片同步入口呈现。
       expect(find.text('Local backup status'), findsNothing);
-      expect(find.text('Drive account'), findsWidgets);
-      expect(find.text('Connected'), findsOneWidget);
-      expect(find.text('Latest cloud backup'), findsOneWidget);
+      expect(find.text(en.cloudTargetsTitle), findsOneWidget);
+      expect(find.byKey(const Key('cloud-tab-alipan')), findsOneWidget);
+      expect(find.text(en.cloudConnectedTitle), findsOneWidget);
+      expect(find.byKey(const Key('alipan-upload-now')), findsOneWidget);
+      expect(find.text(en.cloudUploadNow), findsOneWidget);
+      expect(find.byKey(const Key('photo-sync-switch')), findsOneWidget);
       expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
     });
 

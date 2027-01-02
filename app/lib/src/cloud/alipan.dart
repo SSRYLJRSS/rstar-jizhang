@@ -22,8 +22,6 @@ import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import '../network_gate.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
-import '../backup_settings.dart';
-import 'retention_engine.dart';
 import 'sha256.dart' as shared_sha256;
 import 'secure_secret_store.dart';
 
@@ -2033,20 +2031,6 @@ class AlipanClient {
       <String, dynamic>{'drive_id': d, 'file_id': fileId},
       token: t,
       transport: transport,
-    );
-  }
-
-  /// 按保留份数清理 `v5/` 自动池（兼容旧入口）。
-  ///
-  /// 旧根目录 `.db`/`.rstar` 与手动、锁定、存量文件永不自动删除；需要按天数
-  /// 或统一设置时调用 `RetentionEngine.sweep`。
-  static Future<void> prune(int keep) async {
-    if (keep <= 0) return;
-    await RetentionEngine.sweepWithPolicy(
-      target: const AlipanRetentionTarget(),
-      mode: BackupRetentionMode.count,
-      count: keep,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
 

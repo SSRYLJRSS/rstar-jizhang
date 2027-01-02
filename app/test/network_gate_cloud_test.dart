@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
+import 'package:rstar_flutter/src/backup_settings.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
 import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
@@ -500,11 +501,14 @@ void main() {
     expect(transport.posts, isEmpty);
   });
 
-  test('BackupService.maybeCloudUpload 关闭：静默跳过且零写入零请求', () async {
+  test('BackupService.tryAutoCloudUpload 关闭：静默跳过且零写入零请求', () async {
     useNetworkGateForTest(enabled: false);
     final before = Map<String, String>.from(api.values);
 
-    await BackupService.maybeCloudUpload(instant: false);
+    await BackupService.tryAutoCloudUpload(
+      settings: const BackupSettings(),
+      instant: false,
+    );
 
     expect(api.values, before);
     expect(api.writes, isEmpty);
@@ -512,7 +516,7 @@ void main() {
   });
 
   test(
-    'BackupService.maybeCloudUpload 在途翻转：无旧 attempt 时不写时间/错误，重开后不被退避',
+    'BackupService.tryAutoCloudUpload 在途翻转：无旧 attempt 时不写时间/错误，重开后不被退避',
     () async {
       useNetworkGateForTest();
       transport.rapid = false;
@@ -522,7 +526,10 @@ void main() {
         }
       };
 
-      await BackupService.maybeCloudUpload(instant: false);
+      await BackupService.tryAutoCloudUpload(
+        settings: const BackupSettings(),
+        instant: false,
+      );
 
       expect(api.values.containsKey(kAlipanLastAttemptMsKey), isFalse);
       expect(api.values.containsKey(kAlipanLastErrorKey), isFalse);
@@ -532,7 +539,10 @@ void main() {
 
       transport.onPost = null;
       NetworkGate.instance.overrideForTest(enabled: true);
-      await BackupService.maybeCloudUpload(instant: false);
+      await BackupService.tryAutoCloudUpload(
+        settings: const BackupSettings(),
+        instant: false,
+      );
       expect(transport.posts.length, greaterThan(postsAfterClose));
       expect(api.values[kAlipanLastAttemptMsKey], isNotEmpty);
       expect(api.values[kAlipanLastUploadMsKey], isNotEmpty);
@@ -540,7 +550,7 @@ void main() {
   );
 
   test(
-    'BackupService.maybeCloudUpload 在途翻转：保留已有旧 attempt，重开后下一轮不被误退避',
+    'BackupService.tryAutoCloudUpload 在途翻转：保留已有旧 attempt，重开后下一轮不被误退避',
     () async {
       useNetworkGateForTest();
       final oldAttempt = DateTime.now().millisecondsSinceEpoch - 16 * 60 * 1000;
@@ -552,7 +562,10 @@ void main() {
         }
       };
 
-      await BackupService.maybeCloudUpload(instant: false);
+      await BackupService.tryAutoCloudUpload(
+        settings: const BackupSettings(),
+        instant: false,
+      );
 
       expect(api.values[kAlipanLastAttemptMsKey], '$oldAttempt');
       expect(api.values.containsKey(kAlipanLastErrorKey), isFalse);
@@ -562,7 +575,10 @@ void main() {
 
       transport.onPost = null;
       NetworkGate.instance.overrideForTest(enabled: true);
-      await BackupService.maybeCloudUpload(instant: false);
+      await BackupService.tryAutoCloudUpload(
+        settings: const BackupSettings(),
+        instant: false,
+      );
       expect(transport.posts.length, greaterThan(postsAfterClose));
       expect(
         int.parse(api.values[kAlipanLastAttemptMsKey]!),
@@ -594,7 +610,7 @@ void main() {
     api.values[kAutoBackupKey] = '1';
     api.values[kBackupLastMsKey] = '0';
 
-    final ok = await BackupService.maybeAutoBackup();
+    final ok = await BackupService.runAutoLocalBackup();
 
     expect(ok, isTrue);
     expect(api.values[kBackupLastMsKey], isNot('0'));
@@ -760,7 +776,7 @@ void main() {
     expect(find.text(zh.cloudNetworkDisabledBanner), findsOneWidget);
     expect(restore.listCalls, 0, reason: '关闭态不自动加载云端恢复候选');
     final upload = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, zh.cloudUploadLatest),
+      find.byKey(const Key('alipan-upload-now')),
     );
     expect(upload.onPressed, isNull);
     final syncNow = tester.widget<FilledButton>(

@@ -9,6 +9,7 @@ import '../backup_service.dart';
 import '../backup_settings.dart';
 import '../rust/api.dart';
 import 'alipan.dart';
+import 'photo_sync.dart' show CloudFile;
 
 /// 记录来源。
 enum BackupRecordSource {
@@ -23,6 +24,12 @@ enum BackupRecordSource {
 
   /// 云端 `.db` 快照（含旧目录）。
   cloudDb,
+
+  /// WebDAV `.rstar` 备份包。
+  webdavRstar,
+
+  /// WebDAV `.db` 快照。
+  webdavDb,
 }
 
 /// 一条统一备份记录。
@@ -40,6 +47,8 @@ class BackupRecord {
     this.path = '',
     this.fileId = '',
     this.hasMeta = false,
+    this.isLocked = false,
+    this.etag = '',
   });
 
   /// 来源。
@@ -75,21 +84,57 @@ class BackupRecord {
   /// 云端 `.db` 是否有 meta（决定配对恢复能力；未探测 = false）。
   final bool hasMeta;
 
+  /// 是否存在跨端锁定 sidecar。
+  final bool isLocked;
+
+  /// 云端 ETag（WebDAV；阿里云盘为空）。
+  final String etag;
+
   /// 是否云端记录。
   bool get isCloud =>
+      source == BackupRecordSource.cloudRstar ||
+      source == BackupRecordSource.cloudDb ||
+      source == BackupRecordSource.webdavRstar ||
+      source == BackupRecordSource.webdavDb;
+
+  /// 是否 WebDAV 记录。
+  bool get isWebDav =>
+      source == BackupRecordSource.webdavRstar ||
+      source == BackupRecordSource.webdavDb;
+
+  /// 是否阿里云盘记录。
+  bool get isAlipan =>
       source == BackupRecordSource.cloudRstar ||
       source == BackupRecordSource.cloudDb;
 
   /// 是否 `.rstar` 包。
   bool get isRstar =>
       source == BackupRecordSource.localRstar ||
-      source == BackupRecordSource.cloudRstar;
+      source == BackupRecordSource.cloudRstar ||
+      source == BackupRecordSource.webdavRstar;
 
   /// 是否 `.db` 快照。
   bool get isDb => !isRstar;
 
   /// 是否可删除（旧目录只读）。
   bool get deletable => !legacy;
+
+  /// 复制并覆盖展示态字段（锁状态重算用）。
+  BackupRecord copyWith({bool? isLocked}) => BackupRecord(
+    source: source,
+    name: name,
+    createdMs: createdMs,
+    sizeBytes: sizeBytes,
+    legacy: legacy,
+    encrypted: encrypted,
+    detailCount: detailCount,
+    valid: valid,
+    path: path,
+    fileId: fileId,
+    hasMeta: hasMeta,
+    isLocked: isLocked ?? this.isLocked,
+    etag: etag,
+  );
 }
 
 /// 解析文件名里的 `YYYYMMDD-HHmmss`（按 UTC），无/非法返回 null。
@@ -134,7 +179,21 @@ List<BackupRecord> buildBackupRecords({
   required List<RstarFileInfo> localBundles,
   required List<BackupFileDto> localDbs,
   required List<AlipanFile> cloudFiles,
+  List<CloudFile> webdavFiles = const <CloudFile>[],
+  Set<String> lockedNames = const <String>{},
 }) {
+  bool isLocked(String name) {
+    if (lockedNames.contains(name)) return true;
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.rstar')) {
+      return lockedNames.contains(name.substring(0, name.length - 6));
+    }
+    if (lower.endsWith('.db')) {
+      return lockedNames.contains(name.substring(0, name.length - 3));
+    }
+    return false;
+  }
+
   final records = <BackupRecord>[];
   for (final bundle in localBundles) {
     records.add(
@@ -146,6 +205,7 @@ List<BackupRecord> buildBackupRecords({
         legacy: false,
         encrypted: bundle.encrypted,
         path: bundle.path,
+        isLocked: isLocked(bundle.name),
       ),
     );
   }
@@ -160,6 +220,7 @@ List<BackupRecord> buildBackupRecords({
         detailCount: db.detailCount.toInt(),
         valid: db.valid,
         path: db.path,
+        isLocked: isLocked(db.name),
       ),
     );
   }
@@ -177,6 +238,27 @@ List<BackupRecord> buildBackupRecords({
         sizeBytes: file.size,
         legacy: false,
         fileId: file.fileId,
+        isLocked: isLocked(file.name),
+      ),
+    );
+  }
+  for (final file in webdavFiles) {
+    final lower = file.name.toLowerCase();
+    if (!lower.endsWith('.db') && !lower.endsWith('.rstar')) continue;
+    records.add(
+      BackupRecord(
+        source: lower.endsWith('.rstar')
+            ? BackupRecordSource.webdavRstar
+            : BackupRecordSource.webdavDb,
+        name: file.name,
+        createdMs:
+            parseBackupNameMs(file.name) ?? parseCloudCreatedMs(file.createdAt),
+        sizeBytes: file.size,
+        legacy: false,
+        fileId: file.fileId,
+        isLocked: isLocked(file.name),
+        path: file.fileId,
+        etag: file.etag,
       ),
     );
   }

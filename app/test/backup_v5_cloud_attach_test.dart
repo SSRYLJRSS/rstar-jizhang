@@ -23,6 +23,7 @@ import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/cloud_page.dart';
+import 'package:rstar_flutter/src/pages/backup_auto_settings_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
@@ -893,7 +894,14 @@ void main() {
         () => find.text(zh.rstarSelectDomainsTitle).evaluate().isNotEmpty,
       );
       expect(restore.prepareCalls, 0);
-      await tester.tap(find.widgetWithText(FilledButton, zh.backupRestore));
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(FilledButton),
+            )
+            .last,
+      );
       await _drive(
         tester,
         () => find.text(zh.rstarPhotoMissingTitle).evaluate().isNotEmpty,
@@ -993,13 +1001,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text(zh.cloudUploadLatest));
+      await tester.tap(find.byKey(const Key('alipan-upload-now')));
       await _drive(
         tester,
         () => find.text(zh.cloudPlainUploadRiskTitle).evaluate().isNotEmpty,
       );
       expect(find.text(zh.cloudPlainUploadRiskBody), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, zh.cancel));
+      await tester.tap(find.byKey(const Key('plain-upload-cancel')));
       await _drive(
         tester,
         () => find.text(zh.cloudPlainUploadRiskTitle).evaluate().isEmpty,
@@ -1031,12 +1039,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text(zh.cloudUploadLatest));
+      await tester.tap(find.byKey(const Key('alipan-upload-now')));
       await _drive(
         tester,
         () => find.text(zh.cloudPlainUploadRiskTitle).evaluate().isNotEmpty,
       );
-      await tester.tap(find.text(zh.cloudPlainUploadRiskConfirm));
+      await tester.tap(find.byKey(const Key('plain-upload-accept')));
       await _drive(
         tester,
         () =>
@@ -1063,15 +1071,14 @@ void main() {
       );
     });
 
-    testWidgets('开启自动上传：无口令无 ack 弹一次性确认；取消不写 auto；确认写 ack+auto', (
-      tester,
-    ) async {
+    testWidgets('手动上传：先去设密码 → 保存密码后以加密上传且不写明文 ack', (tester) async {
       _tall(tester);
       final api = _CloudApi(_externalPreview('${root.path}/staging'));
       RustLib.initMock(api: api);
-      BackupPasswords.replaceForTest(
-        _FakePasswordStore(has: false, password: null),
-      );
+      final transport = _FakeTransport();
+      AlipanClient.debugTransport = transport;
+      final store = _FakePasswordStore(has: false, password: null);
+      BackupPasswords.replaceForTest(store);
       await tester.pumpWidget(
         _app(
           CloudPage(
@@ -1083,25 +1090,79 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('cloud-auto-upload')));
+      await tester.tap(find.byKey(const Key('alipan-upload-now')));
       await _drive(
         tester,
         () => find.text(zh.cloudPlainUploadRiskTitle).evaluate().isNotEmpty,
       );
-      await tester.tap(find.widgetWithText(TextButton, zh.cancel));
+      expect(find.text(zh.cloudPlainUploadGoPassword), findsOneWidget);
+      await tester.tap(find.byKey(const Key('plain-upload-go-password')));
+      await _drive(
+        tester,
+        () => find.text(zh.backupPasswordSetTitle).evaluate().isNotEmpty,
+      );
+      final fields = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      expect(fields, findsNWidgets(2));
+      await tester.enterText(fields.at(0), 'password123');
+      await tester.enterText(fields.at(1), 'password123');
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, zh.save),
+        ),
+      );
+      await _drive(
+        tester,
+        () => transport.created.where((n) => n.endsWith('.rstar')).isNotEmpty,
+      );
+
+      expect(store.password, 'password123');
+      expect(store.has, isTrue);
+      expect(api.configs[kCloudPlainUploadAckKey], isNull);
+      expect(api.rstarCalls, hasLength(1));
+      expect(api.rstarCalls.single.password, 'password123');
+      expect(
+        transport.created.where((n) => n.endsWith('.rstar')),
+        hasLength(1),
+      );
+    });
+
+    testWidgets('自动备份开启：无口令无 ack 弹明文确认；取消不写；确认写 ack+auto', (tester) async {
+      _tall(tester);
+      final api = _CloudApi(_externalPreview('${root.path}/staging'));
+      RustLib.initMock(api: api);
+      api.configs[kAutoBackupKey] = '0';
+      BackupPasswords.replaceForTest(
+        _FakePasswordStore(has: false, password: null),
+      );
+      await tester.pumpWidget(_app(const BackupAutoSettingsPage()));
+      await tester.pumpAndSettle();
+
+      expect(api.configs[kAutoBackupKey], '0');
+      await tester.tap(find.byKey(const Key('backup-auto-switch')));
+      await _drive(
+        tester,
+        () => find.text(zh.cloudPlainUploadRiskTitle).evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byKey(const Key('plain-upload-cancel')));
       await _drive(
         tester,
         () => find.text(zh.cloudPlainUploadRiskTitle).evaluate().isEmpty,
       );
-      expect(api.configs[kAutoBackupKey], isNull);
+      expect(api.configs[kAutoBackupKey], '0');
       expect(api.configs[kCloudPlainUploadAckKey], isNull);
 
-      await tester.tap(find.byKey(const Key('cloud-auto-upload')));
+      await tester.tap(find.byKey(const Key('backup-auto-switch')));
       await _drive(
         tester,
         () => find.text(zh.cloudPlainUploadRiskTitle).evaluate().isNotEmpty,
       );
-      await tester.tap(find.text(zh.cloudPlainUploadRiskConfirm));
+      await tester.tap(find.byKey(const Key('plain-upload-accept')));
       await _drive(tester, () => api.configs[kAutoBackupKey] == '1');
       expect(api.configs[kCloudPlainUploadAckKey], '1');
       expect(api.configs[kAutoBackupKey], '1');
@@ -1124,7 +1185,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text(zh.cloudUploadLatest));
+      await tester.tap(find.byKey(const Key('alipan-upload-now')));
       await _drive(
         tester,
         () => find.text(zh.backupPasswordUnavailable).evaluate().isNotEmpty,
@@ -1151,7 +1212,10 @@ void main() {
       BackupPasswords.replaceForTest(
         _FakePasswordStore(has: false, password: null),
       );
-      await BackupService.maybeCloudUpload(instant: false);
+      await BackupService.tryAutoCloudUpload(
+        settings: await BackupSettingsStore.load(),
+        instant: false,
+      );
       expect(api.rstarCalls, isEmpty);
       expect(transport.created, isEmpty);
       expect(
@@ -1163,7 +1227,10 @@ void main() {
       // 已持久化 ack：明文 external_sync 上传。
       api.configs[kCloudPlainUploadAckKey] = '1';
       api.configs.remove(kAlipanLastErrorKey);
-      await BackupService.maybeCloudUpload(instant: false);
+      await BackupService.tryAutoCloudUpload(
+        settings: await BackupSettingsStore.load(),
+        instant: false,
+      );
       expect(api.rstarCalls.single.password, isNull);
       expect(
         transport.created.where((n) => n.endsWith('.rstar')),
@@ -1175,7 +1242,10 @@ void main() {
       transport.created.clear();
       api.configs[kAlipanLastAttemptMsKey] = '0';
       BackupPasswords.replaceForTest(_FakePasswordStore(throwOnStatus: true));
-      await BackupService.maybeCloudUpload(instant: false);
+      await BackupService.tryAutoCloudUpload(
+        settings: await BackupSettingsStore.load(),
+        instant: false,
+      );
       expect(api.rstarCalls, isEmpty);
       expect(transport.created, isEmpty);
       expect(

@@ -222,9 +222,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.tap(find.byKey(const Key('backup-record-menu-older.db')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('另存为'));
+      await tester.tap(find.byKey(const Key('backup-action-save-older.db')));
       await tester.pumpAndSettle();
 
       expect(find.text(expected), findsOneWidget);

@@ -1,19 +1,14 @@
-// 76d Q1-C 恢复流程回归：备份页 `.rstar`/`.db` 与云盘配对恢复的顺序/notice。
+// 76d Q1-C 恢复流程回归：备份页 `.rstar`/`.db` 与云端 `.db` 恢复的顺序/notice。
 //
 // 用 mock RustLib 记录 config 读写顺序：捕获在 commit 前、commit 后只刷新一次。
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
-import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
-import 'package:rstar_flutter/src/cloud/photo_restore_service.dart';
-import 'package:rstar_flutter/src/cloud/photo_sync.dart';
-import 'package:rstar_flutter/src/cloud/photo_sync_index.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_service.dart';
 import 'package:rstar_flutter/src/cloud/recovery_coordinator.dart';
 import 'package:rstar_flutter/src/db.dart';
@@ -21,7 +16,6 @@ import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/backup_page.dart';
-import 'package:rstar_flutter/src/pages/cloud_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
@@ -201,111 +195,6 @@ class _FlowApi implements RustLibApi {
   }
 }
 
-class _FlowRestore implements PhotoRestoreController {
-  _FlowRestore(this.onCommit);
-
-  final Future<void> Function() onCommit;
-
-  @override
-  Future<List<CloudRestoreCandidate>> listCandidates() async {
-    return const <CloudRestoreCandidate>[
-      CloudRestoreCandidate(
-        ledger: CloudFile(fileId: 'db-1', name: 'rstar-2026.db', size: 1024),
-        meta: null,
-        metaMissing: true,
-        detailCount: 3,
-        photoCount: 0,
-        totalBytes: 1024,
-      ),
-    ];
-  }
-
-  @override
-  Future<LedgerRestorePreview> prepare(
-    CloudFile ledger, {
-    PhotoRestoreProgressCallback? onProgress,
-  }) async {
-    return LedgerRestorePreview(
-      ledgerName: ledger.name,
-      ledgerFile: ledger,
-      metaFile: null,
-      meta: null,
-      metaMissing: true,
-      detailCount: 3,
-      amountSumCents: 100,
-      schemaVersion: 12,
-      photoCount: 0,
-      missingPhotoKeys: const <String>[],
-      warnings: const <String>[],
-      stagingDir: '/tmp/staging',
-      stagedDbPath: '/tmp/staging/db.sqlite',
-      stagedPhotosDir: '/tmp/staging/photos',
-      generation: 'gen-pair',
-      keySetSha256: 'keys',
-      scan: const PhotoScanSnapshot(
-        generation: 'gen-pair',
-        keySetSha256: 'keys',
-        photos: <PhotoScanItem>[],
-      ),
-    );
-  }
-
-  @override
-  Future<LedgerRestoreResult> commit(
-    LedgerRestorePreview preview, {
-    required bool allowMissing,
-  }) async {
-    await onCommit();
-    return LedgerRestoreResult(
-      preview: preview,
-      commit: LedgerRestoreCommit(
-        epoch: 8,
-        atMs: 2000,
-        generation: 'gen-restored',
-        missingPhotoKeys: const <String>[],
-        safetyCopy: '',
-        replaced: true,
-      ),
-      index: PhotoSyncIndex(deviceId: 'dev'),
-    );
-  }
-
-  @override
-  Future<void> cancel(LedgerRestorePreview preview) async {}
-}
-
-class _FakeSync implements PhotoSyncController {
-  final ValueNotifier<PhotoSyncStatus> _status = ValueNotifier<PhotoSyncStatus>(
-    const PhotoSyncStatus(),
-  );
-
-  @override
-  ValueListenable<PhotoSyncStatus> get status => _status;
-
-  @override
-  Future<PhotoSyncStatus> refresh() async => _status.value;
-
-  @override
-  Future<void> setEnabled(bool enabled) async {}
-
-  @override
-  Future<void> markExplained() async {}
-
-  @override
-  Future<PhotoSyncResult?> syncNow({
-    PhotoDeleteConfirm? confirmDeletes,
-  }) async => PhotoSyncResult();
-
-  @override
-  void onBookkeepingSaved() {}
-
-  @override
-  Future<void> onStartup() async {}
-
-  @override
-  Future<void> onAppResume() async {}
-}
-
 Future<void> _drive(WidgetTester tester, bool Function() done) async {
   // 真实备份/恢复 IO 在全量并发时可能明显变慢；留足墙钟窗口。
   for (var i = 0; i < 400 && !done(); i++) {
@@ -432,9 +321,13 @@ void main() {
   }
 
   Future<void> startLocalDbRestore(WidgetTester tester) async {
-    await tester.tap(find.byType(PopupMenuButton<String>).first);
+    await tester.tap(
+      find.byKey(const Key('backup-record-menu-rstar-20260101-000000.db')),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.text(zhStrings.backupRestore).last);
+    await tester.tap(
+      find.byKey(const Key('backup-action-restore-rstar-20260101-000000.db')),
+    );
     await _drive(
       tester,
       () => find.text(zhStrings.backupRestore).evaluate().isNotEmpty,
@@ -553,14 +446,13 @@ void main() {
     await pumpBackup(tester);
 
     const zh = RstarStringsZh();
-    // 让最新记录为 .db：把 .rstar 时间设为更早，新建快照页里点第二条（popup 太绕）；
-    // 直接用本地 .db 记录作为最新通过时间戳控制：把 .rstar 置为旧时间不好改注入数据，
-    // 因此这里改为点菜单恢复的第二条记录。
-    // 更直接：两个记录按时间排序，.rstar 是 20260102（最新），.db 是 20260101。
-    final popup = find.byType(PopupMenuButton<String>);
-    await tester.tap(popup.first);
+    await tester.tap(
+      find.byKey(const Key('backup-record-menu-rstar-20260101-000000.db')),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.text(zh.backupRestore).last);
+    await tester.tap(
+      find.byKey(const Key('backup-action-restore-rstar-20260101-000000.db')),
+    );
     await _drive(
       tester,
       () => find.text(zh.backupRestore).evaluate().isNotEmpty,
@@ -820,327 +712,6 @@ void main() {
     );
   });
 
-  Future<_FlowApi> pumpCloud(
-    WidgetTester tester, {
-    required void Function(_FlowApi api) onCommit,
-    Future<void> Function()? afterRestore,
-  }) async {
-    final flowApi = _FlowApi(<String, String>{kNetworkEnabledKey: '0'});
-    RustLib.initMock(api: flowApi);
-    final restore = _FlowRestore(() async {
-      flowApi.events.add('commit:cloud');
-      onCommit(flowApi);
-    });
-    _tall(tester);
-    await tester.pumpWidget(
-      _app(
-        CloudPage(
-          loadSnapshot: () async => CloudSnapshot(
-            connected: true,
-            configured: true,
-            files: const <AlipanFile>[],
-            auto: false,
-            keep: 5,
-            localFiles: const <BackupFileDto>[],
-            localLastMs: 0,
-          ),
-          photoSync: _FakeSync(),
-          photoRestore: restore,
-          afterRestore: afterRestore,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    return flowApi;
-  }
-
-  testWidgets(
-    '云盘配对恢复（默认 afterRestore）：commit 前捕获、commit 后单次刷新、回写 0 + keptOff 提示',
-    (tester) async {
-      useNetworkGateForTest();
-      var netValue = '0';
-      final log = <String>[];
-      NetworkGate.instance.configureForTest(
-        readConfig: (key) async {
-          if (key == kNetworkEnabledKey) {
-            log.add('get:network_enabled');
-            return netValue;
-          }
-          return '';
-        },
-        writeConfig: (key, value) async {
-          log.add('set:$key=$value');
-          if (key == kNetworkEnabledKey) netValue = value;
-        },
-      );
-      await pumpCloud(
-        tester,
-        onCommit: (api) {
-          netValue = '1';
-          log.add('commit:cloud');
-        },
-      );
-
-      const zh = RstarStringsZh();
-      await tester.tap(find.byKey(const Key('photo-restore-db-1')));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.widgetWithText(FilledButton, zh.photoRestoreButton),
-      );
-      await _drive(
-        tester,
-        () => find.text(zh.restoreKeptNetworkOffNotice).evaluate().isNotEmpty,
-      );
-
-      expect(find.text(zh.restoreKeptNetworkOffNotice), findsOneWidget);
-      expect(netValue, '0');
-      final commitIdx = log.indexOf('commit:cloud');
-      final reads = <int>[
-        for (var i = 0; i < log.length; i++)
-          if (log[i] == 'get:network_enabled') i,
-      ];
-      expect(reads.first, lessThan(commitIdx), reason: '① 捕获在 commit 前');
-      expect(reads, hasLength(2));
-      expect(reads.last, greaterThan(commitIdx));
-      expect(log.indexOf('set:network_enabled=0'), greaterThan(reads.last));
-    },
-  );
-
-  testWidgets('云盘配对恢复（自定义 afterRestore）：自定义回调后仍只刷新一次并展示 notice', (
-    tester,
-  ) async {
-    useNetworkGateForTest();
-    var netValue = '0';
-    final log = <String>[];
-    var customCalled = false;
-    NetworkGate.instance.configureForTest(
-      readConfig: (key) async {
-        if (key == kNetworkEnabledKey) {
-          log.add('get:network_enabled');
-          return netValue;
-        }
-        return '';
-      },
-      writeConfig: (key, value) async {
-        log.add('set:$key=$value');
-        if (key == kNetworkEnabledKey) netValue = value;
-      },
-    );
-    await pumpCloud(
-      tester,
-      onCommit: (_) {
-        netValue = '1';
-        log.add('commit:cloud');
-      },
-      afterRestore: () async {
-        customCalled = true;
-        log.add('custom:afterRestore');
-      },
-    );
-
-    const zh = RstarStringsZh();
-    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
-    await _drive(
-      tester,
-      () => find.text(zh.restoreKeptNetworkOffNotice).evaluate().isNotEmpty,
-    );
-
-    expect(customCalled, isTrue);
-    expect(find.text(zh.restoreKeptNetworkOffNotice), findsOneWidget);
-    final customIdx = log.indexOf('custom:afterRestore');
-    final reads = <int>[
-      for (var i = 0; i < log.length; i++)
-        if (log[i] == 'get:network_enabled') i,
-    ];
-    expect(reads, hasLength(2));
-    expect(reads.last, greaterThan(customIdx));
-  });
-
-  testWidgets('云盘配对恢复：恢复后读取失败 → readFailed 提示且不写 network_enabled', (
-    tester,
-  ) async {
-    useNetworkGateForTest();
-    var reads = 0;
-    final writes = <String>[];
-    NetworkGate.instance.configureForTest(
-      readConfig: (key) async {
-        if (key == kNetworkEnabledKey) {
-          reads++;
-          if (reads > 1) throw StateError('new db unreadable');
-          return '0';
-        }
-        return '';
-      },
-      writeConfig: (key, value) async {
-        writes.add('$key=$value');
-      },
-    );
-    await pumpCloud(tester, onCommit: (_) {});
-
-    const zh = RstarStringsZh();
-    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
-    await _drive(
-      tester,
-      () => find.text(zh.restoreNetworkReadFailedNotice).evaluate().isNotEmpty,
-    );
-
-    expect(find.text(zh.restoreNetworkReadFailedNotice), findsOneWidget);
-    expect(writes, isEmpty);
-  });
-
-  testWidgets('云盘配对恢复：恢复前读不到 + 恢复后读取成功 → adopted 提示', (tester) async {
-    useNetworkGateForTest();
-    var netValue = '0';
-    var reads = 0;
-    final writes = <String>[];
-    NetworkGate.instance.configureForTest(
-      readConfig: (key) async {
-        if (key == kNetworkEnabledKey) {
-          reads++;
-          if (reads == 1) throw StateError('old db unreadable');
-          return netValue;
-        }
-        return '';
-      },
-      writeConfig: (key, value) async {
-        writes.add('$key=$value');
-        if (key == kNetworkEnabledKey) netValue = value;
-      },
-    );
-    await pumpCloud(
-      tester,
-      onCommit: (_) {
-        netValue = '1';
-      },
-    );
-
-    const zh = RstarStringsZh();
-    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
-    await _drive(
-      tester,
-      () => find
-          .text(zh.restoreAdoptedNetworkSettingNotice)
-          .evaluate()
-          .isNotEmpty,
-    );
-
-    expect(find.text(zh.restoreAdoptedNetworkSettingNotice), findsOneWidget);
-    expect(netValue, '1');
-    expect(writes, isEmpty);
-  });
-
-  testWidgets('云盘配对恢复：本机开+备份关 → 跟随关闭、无写回、无提示', (tester) async {
-    useNetworkGateForTest();
-    var netValue = '1';
-    final writes = <String>[];
-    NetworkGate.instance.configureForTest(
-      readConfig: (key) async => key == kNetworkEnabledKey ? netValue : '',
-      writeConfig: (key, value) async {
-        writes.add('$key=$value');
-        if (key == kNetworkEnabledKey) netValue = value;
-      },
-    );
-    api = await pumpCloud(
-      tester,
-      onCommit: (_) {
-        netValue = '0';
-      },
-    );
-
-    const zh = RstarStringsZh();
-    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
-    await _drive(
-      tester,
-      () =>
-          api.events.contains('commit:cloud') &&
-          find.byType(AlertDialog).evaluate().isEmpty,
-    );
-
-    expect(NetworkGate.instance.state, NetworkGateState.disabled);
-    expect(netValue, '0');
-    expect(writes, isEmpty);
-    expect(find.text(zh.restoreKeptNetworkOffNotice), findsNothing);
-  });
-
-  testWidgets('云盘配对恢复：本机开+备份无 key → 默认开、无写回、无提示', (tester) async {
-    useNetworkGateForTest();
-    var netValue = '1';
-    final writes = <String>[];
-    NetworkGate.instance.configureForTest(
-      readConfig: (key) async => key == kNetworkEnabledKey ? netValue : '',
-      writeConfig: (key, value) async {
-        writes.add('$key=$value');
-        if (key == kNetworkEnabledKey) netValue = value;
-      },
-    );
-    api = await pumpCloud(
-      tester,
-      onCommit: (_) {
-        netValue = '';
-      },
-    );
-
-    const zh = RstarStringsZh();
-    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
-    await _drive(
-      tester,
-      () =>
-          api.events.contains('commit:cloud') &&
-          find.byType(AlertDialog).evaluate().isEmpty,
-    );
-
-    expect(NetworkGate.instance.state, NetworkGateState.enabled);
-    expect(netValue, isEmpty);
-    expect(writes, isEmpty);
-    expect(find.text(zh.restoreAdoptedNetworkSettingNotice), findsNothing);
-  });
-
-  testWidgets('云盘配对恢复：关闭回写失败 → 不误报照片恢复失败、保持 fail-closed', (tester) async {
-    useNetworkGateForTest();
-    var netValue = '0';
-    var failWrite = false;
-    NetworkGate.instance.configureForTest(
-      readConfig: (key) async => key == kNetworkEnabledKey ? netValue : '',
-      writeConfig: (key, value) async {
-        if (failWrite) throw StateError('network write failed');
-        if (key == kNetworkEnabledKey) netValue = value;
-      },
-    );
-    await pumpCloud(
-      tester,
-      onCommit: (_) {
-        netValue = '1';
-        failWrite = true;
-      },
-    );
-
-    const zh = RstarStringsZh();
-    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
-    await _drive(
-      tester,
-      () => find.text(zh.restoreNetworkSaveFailedNotice).evaluate().isNotEmpty,
-    );
-
-    expect(find.text(zh.restoreNetworkSaveFailedNotice), findsOneWidget);
-    expect(find.textContaining(zh.photoRestoreFailed), findsNothing);
-    expect(netValue, '1');
-    expect(NetworkGate.instance.state, NetworkGateState.disabled);
-    await NetworkGate.instance.reload();
-    expect(NetworkGate.instance.state, NetworkGateState.disabled);
-  });
-
   testWidgets('备份页云端 .db：本机开+备份开 → commit 后单次刷新、无写回、无提示', (tester) async {
     useNetworkGateForTest();
     api = _FlowApi(<String, String>{kNetworkEnabledKey: '1'})
@@ -1148,12 +719,13 @@ void main() {
     await pumpBackupCloudDb(tester, api);
 
     await startCloudDbRestore(tester);
-    await _drive(
-      tester,
-      () =>
-          api.events.contains('commit:db') &&
-          find.byType(AlertDialog).evaluate().isEmpty,
-    );
+    await _drive(tester, () {
+      final commit = api.events.indexOf('commit:db');
+      if (commit < 0 || find.byType(AlertDialog).evaluate().isNotEmpty) {
+        return false;
+      }
+      return api.events.skip(commit + 1).contains('get:$kNetworkEnabledKey');
+    });
 
     final commitIdx = api.events.indexOf('commit:db');
     final reads = <int>[

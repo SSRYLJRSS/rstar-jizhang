@@ -406,12 +406,22 @@ void main() {
   }
 
   Future<void> tapDomain(WidgetTester tester, RstarBackupDomain domain) async {
-    await tester.tap(find.byKey(Key('rstar-domain-${domain.name}')));
+    final finder = find.byKey(Key('rstar-domain-${domain.name}'));
+    await tester.ensureVisible(finder);
+    await tester.pump();
+    await tester.tap(finder);
     await tester.pump();
   }
 
   Future<void> confirmDomains(WidgetTester tester) async {
-    await tester.tap(find.widgetWithText(FilledButton, zh.backupRestore));
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(FilledButton),
+          )
+          .last,
+    );
     await tester.pump();
   }
 
@@ -437,6 +447,44 @@ void main() {
     expect(api.cancelCalls, 1);
     expect(api.commits, isEmpty);
     expect(api.openDbCalls, 0);
+  });
+
+  testWidgets('四域依赖：取消账本同步取消并禁用照片；外部照片配对提示可见', (tester) async {
+    final api = _FlowApi(
+      _v5Preview(
+        photosMode: RstarBackupPhotosMode.externalSync,
+        externalStagingDir: '${root.path}/staging',
+        externalPhotoManifestRequired: true,
+      ),
+    );
+    RustLib.initMock(api: api);
+    final state = await startHost(tester);
+    expect(find.text(zh.rstarPhotoExternalPairHint), findsOneWidget);
+    CheckboxListTile tile(String name) =>
+        tester.widget<CheckboxListTile>(find.byKey(Key('rstar-domain-$name')));
+    expect(tile('ledger').value, isTrue);
+    expect(tile('photos').value, isTrue);
+    expect(tile('photos').onChanged, isNotNull);
+
+    // 取消账本 → 照片自动取消且被禁用。
+    await tapDomain(tester, RstarBackupDomain.ledger);
+    expect(tile('ledger').value, isFalse);
+    expect(tile('photos').value, isFalse);
+    expect(tile('photos').onChanged, isNull);
+
+    // 重新勾选账本：照片不会静默恢复；可再手动勾选。
+    await tapDomain(tester, RstarBackupDomain.ledger);
+    expect(tile('ledger').value, isTrue);
+    expect(tile('photos').value, isFalse);
+    expect(tile('photos').onChanged, isNotNull);
+    await tapDomain(tester, RstarBackupDomain.photos);
+    expect(tile('photos').value, isTrue);
+    expect(tile('ledger').value, isTrue);
+
+    await tester.tap(find.widgetWithText(TextButton, zh.cancel));
+    await tester.pump();
+    await waitOutcome(tester, state);
+    expect(api.cancelCalls, 1);
   });
 
   testWidgets('仅 Settings：无迁移确认、不 ensureDb/不扫照片/不 reload 规则/主题 reload', (

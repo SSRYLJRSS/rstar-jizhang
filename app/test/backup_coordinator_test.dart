@@ -463,6 +463,69 @@ void main() {
     );
   });
 
+  test('WebDAV 自动失败后退避 15 分钟：窗口内跳过、到期后重试并清失败时间', () async {
+    useWifiForTest(true);
+    var webdavCalls = 0;
+    var fail = true;
+    coordinator.debugLocalAuto = () async {
+      api.configs[kBackupLastMsKey] = '$now';
+      return true;
+    };
+    coordinator.debugWebDavUpload = ({required bool auto}) async {
+      webdavCalls++;
+      if (fail) {
+        throw const WebDavException(kWebDavErrNetwork, message: 'offline');
+      }
+      return const CloudUploadOutcome(rstarName: _newName);
+    };
+    secrets.values[SecureSecretSlots.webdavCred] = jsonEncode(
+      const WebDavCredentials(
+        serverUrl: 'https://dav.example.test/dav/',
+        username: 'synthetic',
+        appPassword: 'synthetic-app-password',
+      ).toJson(),
+    );
+
+    // 首次自动上传失败：记录失败时间。
+    final failAt = now;
+    final first = await coordinator.runAuto();
+    final firstDav = first.outcomes.firstWhere(
+      (o) => o.target == BackupTargetKind.webdav,
+    );
+    expect(firstDav.attempted, isTrue);
+    expect(firstDav.error, isNotEmpty);
+    expect(webdavCalls, 1);
+    expect(api.configs[kBackupLastWebDavFailMsKey], '$failAt');
+
+    // 5 分钟防抖过后但仍在 15 分钟退避窗口内：不再探测 WebDAV，本地照跑。
+    now = failAt + kBackupMinAutoDebounceMs;
+    api.configs[kBackupLastAttemptMsKey] = '0';
+    api.configs[kBackupLastMsKey] = '${now - 25 * 3600 * 1000}';
+    final second = await coordinator.runAuto();
+    final secondDav = second.outcomes.firstWhere(
+      (o) => o.target == BackupTargetKind.webdav,
+    );
+    expect(secondDav.attempted, isFalse);
+    expect(secondDav.skipped, isTrue);
+    expect(webdavCalls, 1, reason: '退避窗口内不应重复请求 WebDAV');
+    expect(api.configs[kBackupLastWebDavFailMsKey], '$failAt');
+
+    // 到达 15 分钟边界：允许重试；成功后清空失败时间键。
+    now = failAt + kBackupWebDavRetryBackoffMs;
+    api.configs[kBackupLastAttemptMsKey] = '0';
+    api.configs[kBackupLastMsKey] = '${now - 25 * 3600 * 1000}';
+    fail = false;
+    final third = await coordinator.runAuto();
+    final thirdDav = third.outcomes.firstWhere(
+      (o) => o.target == BackupTargetKind.webdav,
+    );
+    expect(thirdDav.attempted, isTrue);
+    expect(thirdDav.succeeded, isTrue);
+    expect(thirdDav.uploadedName, _newName);
+    expect(webdavCalls, 2);
+    expect(api.configs[kBackupLastWebDavFailMsKey] ?? '', isEmpty);
+  });
+
   test('手动：不受间隔/防抖限制；本地随时可用，云移动网络需显式确认', () async {
     useWifiForTest(false);
     // 刚成功且处于防抖窗口内：自动会跳过，手动本地仍真实落盘。

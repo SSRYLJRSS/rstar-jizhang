@@ -5,7 +5,9 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/backup_settings.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/cloud/retention_engine.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
 import 'support/network_gate_test_support.dart';
@@ -203,7 +205,7 @@ void main() {
     RustLib.dispose();
   });
 
-  test('prune 只清理 v5 自动池：锁定/手动/存量/旧根目录全部受保护', () async {
+  test('阿里云盘保留清理只清理 v5 自动池：锁定/手动/存量/旧根目录全部受保护', () async {
     installTransport(
       root: buildRoot(),
       v5: buildV5(),
@@ -221,7 +223,11 @@ void main() {
       ],
     );
 
-    await AlipanClient.prune(2);
+    await RetentionEngine.sweep(
+      target: const AlipanRetentionTarget(),
+      settings: const BackupSettings(retentionCount: 2),
+      nowMs: DateTime.utc(2026, 1, 10).millisecondsSinceEpoch,
+    );
 
     // 自动池排除锁定 A2 后为 [A4, A3, A1]，保留前 2 份，只删 A1 + 其 meta sidecar。
     expect(transport.deleted.toSet(), <String>{'v5-a1', 'meta-a1'});
@@ -268,14 +274,12 @@ void main() {
       ],
     );
 
-    await AlipanClient.prune(1);
+    await RetentionEngine.sweep(
+      target: const AlipanRetentionTarget(),
+      settings: const BackupSettings(retentionCount: 1),
+      nowMs: DateTime.utc(2026, 1, 10).millisecondsSinceEpoch,
+    );
 
     expect(transport.deleted, isEmpty);
-  });
-
-  test('prune(0) 不发起任何云端请求', () async {
-    installTransport(root: buildRoot(), v5: buildV5(), meta: const []);
-    await AlipanClient.prune(0);
-    expect(transport.posts, isEmpty);
   });
 }

@@ -322,7 +322,7 @@ void main() {
     const zh = RstarStringsZh();
     expect(find.text('rstar-20260102-000000.rstar'), findsOneWidget);
     expect(find.textContaining(zh.cloudRestoreKindV5Rstar), findsOneWidget);
-    expect(find.textContaining(zh.photoRestoreSize('2.0 KB')), findsOneWidget);
+    expect(find.textContaining('2.0 KB'), findsOneWidget);
     expect(find.textContaining(zh.photoRestoreDetails(0)), findsNothing);
 
     await tester.tap(find.byKey(const Key('photo-restore-v5-rstar-1')));

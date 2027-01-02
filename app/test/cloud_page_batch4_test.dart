@@ -1,7 +1,6 @@
 // 批次 4 云盘页组件测试：首次说明、进度、批量删除确认、恢复列表/恢复中。
 //
 // 全部用注入的 fake 控制器；不联网、不读写真实索引。
-import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -118,13 +117,11 @@ class _FakeRestore implements PhotoRestoreController {
     required this.candidates,
     required this.preview,
     required this.result,
-    this.gate,
   });
 
   final List<CloudRestoreCandidate> candidates;
   final LedgerRestorePreview preview;
   final LedgerRestoreResult result;
-  final Completer<void>? gate;
   bool committed = false;
   bool? allowMissing;
   int cancelCalls = 0;
@@ -146,7 +143,6 @@ class _FakeRestore implements PhotoRestoreController {
         bytesTotal: 20,
       ),
     );
-    if (gate != null) await gate!.future;
     return preview;
   }
 
@@ -327,8 +323,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('已同步 2 张'), findsOneWidget);
-    expect(find.text('待传 8 张'), findsOneWidget);
+    expect(find.text('已同步 2 张 · 待上传 8 张'), findsOneWidget);
     expect(find.text('待删 1 张'), findsOneWidget);
     expect(find.textContaining('已传 3/10'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
@@ -376,7 +371,7 @@ void main() {
     expect(sync.confirmResult, isTrue);
   });
 
-  testWidgets('恢复列表显示条数/照片数/大小，确认后提交', (tester) async {
+  testWidgets('旧 .db 配对候选不再出现在云目标页（由备份主页统一处理）', (tester) async {
     final sync = _FakeSync(
       ValueNotifier<PhotoSyncStatus>(
         const PhotoSyncStatus(enabled: true, explained: true),
@@ -401,124 +396,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('账本与照片恢复'), findsOneWidget);
-    expect(
-      find.text('从云端取回整本账本（含全部明细）和照片；会整体替换本机账本与照片，恢复前校验哈希与引用集合。'),
-      findsOneWidget,
-    );
-    expect(find.text('恢复'), findsOneWidget);
-    expect(find.text('rstar-2026.db'), findsOneWidget);
-    expect(find.textContaining('明细 3 笔'), findsOneWidget);
-    expect(find.textContaining('照片 2 张'), findsOneWidget);
-    expect(find.textContaining('大小 2.0 KB'), findsOneWidget);
-    expect(find.textContaining('无 meta'), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
-    await tester.pumpAndSettle();
-    expect(find.text('确认账本与照片恢复'), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.textContaining('明细 3 笔 · 照片 2 张'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.textContaining('没有 meta'), findsOneWidget);
-
-    await tester.tap(
-      find.descendant(of: find.byType(AlertDialog), matching: find.text('恢复')),
-    );
-    await tester.pumpAndSettle();
-    expect(restore.committed, isTrue);
-    expect(restore.allowMissing, isFalse);
-    expect(find.text('已恢复，云端登录态已保留'), findsOneWidget);
-  });
-
-  testWidgets('恢复中显示进度；缺图需显式确认才提交', (tester) async {
-    final sync = _FakeSync(
-      ValueNotifier<PhotoSyncStatus>(
-        const PhotoSyncStatus(enabled: true, explained: true),
-      ),
-    );
-    final gate = Completer<void>();
-    final preview = _preview(missing: <String>['book_1/a.jpg']);
-    final restore = _FakeRestore(
-      candidates: <CloudRestoreCandidate>[_candidate()],
-      preview: preview,
-      result: _result(preview),
-      gate: gate,
-    );
-    _enlarge(tester);
-    await tester.pumpWidget(
-      _app(
-        CloudPage(
-          loadSnapshot: () async => _connected(),
-          photoSync: sync,
-          photoRestore: restore,
-          afterRestore: () async {},
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(of: find.byType(AlertDialog), matching: find.text('恢复')),
-    );
-    await tester.pump();
-
-    expect(find.textContaining('恢复中：照片 1/2'), findsOneWidget);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
-
-    gate.complete();
-    // 恢复中 `_busy` 会显示不确定进度条，pumpAndSettle 会等不到静止。
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('云端缺少照片'), findsOneWidget);
-    expect(find.textContaining('book_1/a.jpg'), findsOneWidget);
-
-    await tester.tap(find.text('仍然恢复'));
-    await tester.pumpAndSettle();
-    expect(restore.committed, isTrue);
-    expect(restore.allowMissing, isTrue);
-    expect(find.text('已恢复，云端登录态已保留'), findsOneWidget);
-  });
-
-  testWidgets('恢复前未连接：成功提示要求重新连接而非谎称登录态已保留', (tester) async {
-    AlipanClient.debugConfigs = <String, String>{};
-    final sync = _FakeSync(
-      ValueNotifier<PhotoSyncStatus>(const PhotoSyncStatus()),
-    );
-    final preview = _preview();
-    final restore = _FakeRestore(
-      candidates: <CloudRestoreCandidate>[_candidate()],
-      preview: preview,
-      result: _result(preview),
-    );
-    _enlarge(tester);
-    await tester.pumpWidget(
-      _app(
-        CloudPage(
-          loadSnapshot: () async => _connected(),
-          photoSync: sync,
-          photoRestore: restore,
-          afterRestore: () async {},
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(of: find.byType(AlertDialog), matching: find.text('恢复')),
-    );
-    await tester.pumpAndSettle();
-
-    expect(restore.committed, isTrue);
-    expect(find.text('已恢复；已退出阿里云盘，请到云端备份重新连接'), findsOneWidget);
-    expect(find.text('已恢复，云端登录态已保留'), findsNothing);
+    expect(find.text('账本与照片恢复'), findsNothing);
+    expect(find.text('rstar-2026.db'), findsNothing);
+    expect(find.byKey(const Key('photo-restore-db-1')), findsNothing);
+    expect(restore.cancelCalls, 0);
   });
 
   testWidgets('登录失效：显示重新登录并隐藏照片同步入口', (tester) async {
@@ -544,9 +425,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('需要重新登录阿里云盘'), findsOneWidget);
-    expect(find.textContaining('自动同步已暂停'), findsOneWidget);
-    expect(find.text('重新登录'), findsOneWidget);
+    expect(find.byKey(const Key('cloud-reauth-card')), findsOneWidget);
+    expect(
+      find.text(const RstarStringsZh().cloudReauthCardTitle),
+      findsOneWidget,
+    );
+    expect(
+      find.text(const RstarStringsZh().cloudReauthCardBody),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('cloud-reauth-reconnect')), findsOneWidget);
+    expect(find.byKey(const Key('cloud-reauth-logout')), findsOneWidget);
     expect(find.byKey(const Key('photo-sync-switch')), findsNothing);
   });
 

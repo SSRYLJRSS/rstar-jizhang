@@ -27,6 +27,7 @@ import '../theme_controller.dart';
 import '../update/update_checker.dart';
 import '../update/update_flow.dart';
 import 'about_page.dart';
+import 'backup_page.dart';
 import 'developer_options_page.dart';
 import 'network_control_page.dart';
 import 'placeholder_page.dart';
@@ -42,6 +43,9 @@ const Key settingsLanguageEntryKey = ValueKey<String>(
 const Key settingsNetworkControlEntryKey = ValueKey<String>(
   'settings-network-control-entry',
 );
+
+/// 设置页「备份与同步」入口 Key。
+const Key settingsBackupEntryKey = ValueKey<String>('settings-backup-entry');
 
 /// 设置页「开发者选项」入口 Key。
 const Key settingsDeveloperOptionsEntryKey = ValueKey<String>(
@@ -234,6 +238,18 @@ class _SettingsPageState extends State<SettingsPage> {
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (BuildContext _) => const NetworkControlPage(),
+                ),
+              ),
+            ),
+            _entry(
+              key: settingsBackupEntryKey,
+              icon: Icons.cloud_upload_outlined,
+              iconColor: iconColor,
+              title: s.backupSyncTitle,
+              subtitle: s.settingsBackupSubtitle,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (BuildContext _) => const BackupPage(),
                 ),
               ),
             ),

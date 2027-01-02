@@ -6033,6 +6033,12 @@ abstract class RstarStrings {
   /// 未确认明文风险而拒绝上传时的提示。
   String get cloudPlainUploadAckRequired;
 
+  /// 明文风险弹窗：先去设密码的后果说明。
+  String get cloudPlainUploadGoPasswordHint;
+
+  /// 明文风险弹窗：明文上传的一次性确认说明。
+  String get cloudPlainUploadRiskConfirmHint;
+
   /// WebDAV 地址非法。
   String get webdavErrorInvalidEndpoint;
 
@@ -6164,6 +6170,148 @@ abstract class RstarStrings {
 
   /// 恢复缺图错误摘要（数量 + 键清单）。
   String rstarPhotoMissingSummary(int count, String keys);
+
+  // ---- B4 备份与同步主页 / 自动策略 / 云目标 / 安全弹窗 ----
+  String get backupSyncTitle;
+  String get settingsBackupSubtitle;
+  String get backupHelpTitle;
+  String get backupOverviewOk;
+  String get backupOverviewOff;
+  String get backupOverviewNever;
+  String backupLastSummary(String detail, String time);
+  String get backupContentSummary;
+  String get backupTargetsTitle;
+  String get backupTargetLocal;
+  String backupTargetLocalSub(int count);
+  String get backupTargetAlipan;
+  String get backupTargetWebdav;
+  String backupCloudEntryConnected(String time);
+  String get backupCloudEntryReauth;
+  String get backupWebdavNotConfigured;
+  String backupPhotoBrief(int synced, int pending, String mode);
+  String get backupPolicyTitle;
+  String backupPolicySummary(
+    String interval,
+    String retention,
+    String password,
+  );
+  String backupRetentionCountShort(int count);
+  String backupRetentionDaysShort(int days);
+  String get backupPasswordSetShort;
+  String get backupPasswordNotSetShort;
+  String get backupRecentTitle;
+  String get backupHistoryAll;
+  String get backupFilterAll;
+  String get backupFilterLocal;
+  String get backupFilterAlipan;
+  String get backupFilterWebdav;
+  String get backupTagLocal;
+  String get backupTagAlipan;
+  String get backupTagWebdav;
+  String get backupTagLocked;
+  String get backupTagLegacyDb;
+  String get backupLock;
+  String get backupUnlock;
+  String get backupDeleteAction;
+  String get backupLockedToast;
+  String get backupUnlockedToast;
+  String get backupCloudEmptiedHint;
+  String get backupManage;
+
+  String get backupAutoPageTitle;
+  String get backupAutoEnableTitle;
+  String get backupAutoEnableHint;
+  String get backupIntervalTitle;
+  String backupIntervalHourLabel(int hours);
+  String backupIntervalDayLabel(int days);
+  String get backupQuickSyncTitle;
+  String get backupQuickSyncHint;
+  String get backupWifiOnlyTitle;
+  String get backupWifiOnlyHint;
+  String get backupWifiOnlyShort;
+  String get backupAnyNetworkShort;
+  String get backupDeviceNameTitle;
+  String get backupDeviceNameHint;
+  String get backupDeviceNameEditTitle;
+  String get backupDeviceNameEditHint;
+  String get backupDeviceNameSaved;
+  String get backupRetentionSectionTitle;
+  String get backupRetentionModeCount;
+  String get backupRetentionModeDays;
+  String backupRetentionCountChip(int count);
+  String backupRetentionDayChip(int days);
+  String backupRetentionHintCount(int count);
+  String backupRetentionHintDays(int days);
+  String get backupRetentionFloorHint;
+  String get backupPasswordManageTitle;
+  String get backupPasswordManageAction;
+
+  String get cloudTargetsTitle;
+  String get cloudAlipanSectionTitle;
+  String get cloudWebdavSectionTitle;
+  String get cloudPhotoSectionTitle;
+  String get webdavServerUrlLabel;
+  String get webdavServerUrlHint;
+  String get webdavRootFolderLabel;
+  String get webdavUsernameLabel;
+  String get webdavAppPasswordLabel;
+  String get webdavNutstoreTip;
+  String get webdavCertTile;
+  String get webdavCertNone;
+  String webdavCertTrusted(String hostPort);
+  String get webdavTestConnection;
+  String get webdavSaveEnable;
+  String get webdavSaved;
+  String get webdavTestOk;
+  String get webdavCertFirstTitle;
+  String webdavCertFirstBody(
+    String hostPort,
+    String validity,
+    String fingerprint,
+  );
+  String get webdavCertRotateTitle;
+  String webdavCertRotateBody(String hostPort);
+  String get webdavCertOldFp;
+  String get webdavCertNewFp;
+  String get webdavCertTrustAction;
+  String get webdavCertCancelRecommended;
+  String get cloudConnectedTitle;
+  String get cloudKeystoreProtected;
+  String cloudV5Dir(String root);
+  String get cloudReauthCardTitle;
+  String get cloudReauthCardBody;
+  String get cloudReauthReconnect;
+  String get cloudPhotoCardTitle;
+  String get cloudPhotoCardHint;
+  String cloudPhotoBriefSynced(int synced, int pending);
+  String get cloudUploadNow;
+
+  String get quickSyncDialogTitle;
+  String quickSyncDialogBody(String target, String device, String time);
+  String get quickSyncBulletRestore;
+  String get quickSyncBulletKeep;
+  String get quickSyncRestoreAction;
+  String get quickSyncKeepLocalAction;
+  String get quickSyncLaterAction;
+  String get quickSyncRestoring;
+  String get quickSyncRestoreFailed;
+  String get quickSyncTargetAlipan;
+  String get quickSyncTargetWebdav;
+  String backupWifiConfirmBodyTarget(String target);
+  String get backupWifiConfirmOnceHint;
+  String get cloudPlainUploadGoPassword;
+  String get backupPackageDetectedTitle;
+  String get backupPackageDetectedBody;
+  String get backupGoImportExport;
+  String get ledgerBackupDetectedTitle;
+  String get ledgerBackupDetectedBody;
+  String get ledgerGoBackup;
+  String get rstarPhotoExternalPairHint;
+  String rstarRestoreSelectedCount(int count);
+  String rstarDomainLedgerSub(int count);
+  String get rstarDomainSettingsSub;
+  String rstarDomainRulesSub(int subscriptions);
+  String get rstarDomainPhotosSub;
 }
 
 enum _LedgerConversionSource {
@@ -10456,11 +10604,12 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupWifiConfirmationRequired => '当前在移动网络下，继续同步需要确认';
   @override
-  String get backupWifiConfirmTitle => '使用手机流量继续？';
+  String get backupWifiConfirmTitle => '当前为移动网络';
   @override
-  String get backupWifiConfirmBody => '当前不在 Wi-Fi 下。继续将使用手机流量上传或同步备份。';
+  String get backupWifiConfirmBody =>
+      '已开启「仅 Wi-Fi 连接时云备份」，当前未连接免费 Wi-Fi。继续本次手动操作将消耗移动流量。';
   @override
-  String get backupWifiConfirmContinue => '继续使用流量';
+  String get backupWifiConfirmContinue => '仍要上传';
   @override
   String get backupQuickSyncConflictTitle => '云端有新的备份';
   @override
@@ -12023,17 +12172,23 @@ class RstarStringsZh extends RstarStrings {
   String get backupErrorSettingsRestoreNoTarget =>
       '目标数据库不存在，无法写回设置；已保留票据，请先修复目标库或启动恢复';
   @override
-  String get cloudPlainUploadRiskTitle => '上传未加密备份？';
+  String get cloudPlainUploadRiskTitle => '未设置备份密码';
   @override
   String get cloudPlainUploadRiskBody =>
-      '未设置备份口令，本次将以未加密（明文）方式上传备份包；任何拿到云端文件的人都能读取其中的账本、设置与规则内容。该确认只需一次。';
+      '您尚未设置备份密码。若继续开启或上传，云端将保存未加密的明文 .rstar 备份包（仍自动剔除云凭据与隐私开关，但云盘服务商可读账单内容）。';
   @override
-  String get cloudPlainUploadRiskConfirm => '仍然上传';
+  String get cloudPlainUploadRiskConfirm => '了解风险，明文上传';
   @override
   String get cloudPlainUploadNeedsPassword =>
       '未设置备份口令：自动上传已跳过，请先设置备份口令或手动确认明文上传';
   @override
   String get cloudPlainUploadAckRequired => '未确认明文上传风险，已取消上传';
+  @override
+  String get cloudPlainUploadGoPasswordHint =>
+      '先去设密码（推荐）：设置后本地与云端统一启用 AES-256 端到端加密。';
+  @override
+  String get cloudPlainUploadRiskConfirmHint =>
+      '明文上传：记录本次风险确认（本机有效，不随备份同步），不再重复打扰；永不生成旧明文 .db。';
   @override
   String get webdavErrorInvalidEndpoint => 'WebDAV 地址无效，请填写 HTTPS 地址。';
   @override
@@ -12126,6 +12281,292 @@ class RstarStringsZh extends RstarStrings {
   @override
   String rstarPhotoMissingSummary(int count, String keys) =>
       '缺少 $count 张引用照片：$keys';
+
+  @override
+  String get backupSyncTitle => '备份与同步';
+  @override
+  String get settingsBackupSubtitle => '本机、阿里云盘与 WebDAV 统一备份、恢复与同步';
+  @override
+  String get backupHelpTitle => '兼容与恢复说明';
+  @override
+  String get backupOverviewOk => '备份保护正常';
+  @override
+  String get backupOverviewOff => '自动备份已关闭';
+  @override
+  String get backupOverviewNever => '尚未备份';
+  @override
+  String backupLastSummary(String detail, String time) => '上次：$time · $detail';
+  @override
+  String get backupContentSummary =>
+      '备份内容（固定全量分域）：账本与流水 · 软件设置 · 自动记账规则 · 本机含原图与头像（云端走明细图增量同步）；不含凭据与联网开关。';
+  @override
+  String get backupTargetsTitle => '备份目标';
+  @override
+  String get backupTargetLocal => '本机目录';
+  @override
+  String backupTargetLocalSub(int count) => '共 $count 份 · 离线可用 · 含明细与头像原图';
+  @override
+  String get backupTargetAlipan => '阿里云盘';
+  @override
+  String get backupTargetWebdav => 'WebDAV（坚果云 / NAS）';
+  @override
+  String backupCloudEntryConnected(String time) => '已连接 · $time 已上传至 v5';
+  @override
+  String get backupCloudEntryReauth => '需要重新登录';
+  @override
+  String get backupWebdavNotConfigured => '未配置';
+  @override
+  String backupPhotoBrief(int synced, int pending, String mode) =>
+      '已同步 $synced 张明细图 · 待传 $pending · $mode';
+  @override
+  String get backupPolicyTitle => '统一策略与加密';
+  @override
+  String backupPolicySummary(
+    String interval,
+    String retention,
+    String password,
+  ) => '$interval · $retention · $password';
+  @override
+  String backupRetentionCountShort(int count) => '保留 $count 份';
+  @override
+  String backupRetentionDaysShort(int days) => '保留 $days 天';
+  @override
+  String get backupPasswordSetShort => '密码已设';
+  @override
+  String get backupPasswordNotSetShort => '未设密码';
+  @override
+  String get backupRecentTitle => '最近备份';
+  @override
+  String get backupHistoryAll => '全部历史';
+  @override
+  String get backupFilterAll => '全部';
+  @override
+  String get backupFilterLocal => '本机';
+  @override
+  String get backupFilterAlipan => '阿里云盘';
+  @override
+  String get backupFilterWebdav => 'WebDAV';
+  @override
+  String get backupTagLocal => '本机';
+  @override
+  String get backupTagAlipan => '阿里云盘';
+  @override
+  String get backupTagWebdav => 'WebDAV';
+  @override
+  String get backupTagLocked => '已锁定';
+  @override
+  String get backupTagLegacyDb => '旧版 .db';
+  @override
+  String get backupLock => '锁定（永不自动删）';
+  @override
+  String get backupUnlock => '取消锁定';
+  @override
+  String get backupDeleteAction => '删除（无法撤回）';
+  @override
+  String get backupLockedToast => '已锁定该备份，自动清理不会删除它';
+  @override
+  String get backupUnlockedToast => '已取消锁定';
+  @override
+  String get backupCloudEmptiedHint => '云端备份已被清空，本机游标仍指向旧快照；可重新上传本机快照或从其他备份恢复。';
+  @override
+  String get backupManage => '管理';
+
+  @override
+  String get backupAutoPageTitle => '自动备份与保留';
+  @override
+  String get backupAutoEnableTitle => '进入 App 自动备份';
+  @override
+  String get backupAutoEnableHint => '每次启动或回到前台时按间隔统一检查本机与云目标';
+  @override
+  String get backupIntervalTitle => '检查间隔（最小 5 分钟防抖）';
+  @override
+  String backupIntervalHourLabel(int hours) => '$hours 小时';
+  @override
+  String backupIntervalDayLabel(int days) => '$days 天';
+  @override
+  String get backupQuickSyncTitle => '快速同步（多设备，默认关）';
+  @override
+  String get backupQuickSyncHint =>
+      '按云端最新快照 ID 与本机写库序号比对（不靠时钟）；云端有新版先弹二选一，绝不静默覆盖。';
+  @override
+  String get backupWifiOnlyTitle => '仅 Wi-Fi 连接时云备份';
+  @override
+  String get backupWifiOnlyHint => '自动云备份与照片同步仅使用非计费 Wi-Fi；手动操作可在确认后使用移动网络。';
+  @override
+  String get backupWifiOnlyShort => '仅 Wi-Fi';
+  @override
+  String get backupAnyNetworkShort => '允许移动网络';
+  @override
+  String get backupDeviceNameTitle => '本机名称';
+  @override
+  String get backupDeviceNameHint => '自动附安装短 ID 防同型号撞名，仅本机生效不入设置包';
+  @override
+  String get backupDeviceNameEditTitle => '编辑本机名称';
+  @override
+  String get backupDeviceNameEditHint => '留空恢复为系统设备名';
+  @override
+  String get backupDeviceNameSaved => '本机名称已保存';
+  @override
+  String get backupRetentionSectionTitle => '自动保留策略（按目标独立清理自动池）';
+  @override
+  String get backupRetentionModeCount => '按份数保留';
+  @override
+  String get backupRetentionModeDays => '按天数保留';
+  @override
+  String backupRetentionCountChip(int count) => '$count 份';
+  @override
+  String backupRetentionDayChip(int days) => '$days 天';
+  @override
+  String backupRetentionHintCount(int count) =>
+      '保留最近 $count 份自动备份（兼容旧版已选 3 份）；手动、锁定与存量旧文件永不自动删；云端删除本应用无法撤回。';
+  @override
+  String backupRetentionHintDays(int days) =>
+      '保留最近 $days 天内自动备份；手动、锁定与存量旧文件永不自动删；云端删除本应用无法撤回。';
+  @override
+  String get backupRetentionFloorHint => '按天数保留时自动池保底 3 份';
+  @override
+  String get backupPasswordManageTitle => '备份密码（Android Keystore 保护）';
+  @override
+  String get backupPasswordManageAction => '管理';
+
+  @override
+  String get cloudTargetsTitle => '云目标配置';
+  @override
+  String get cloudAlipanSectionTitle => '阿里云盘';
+  @override
+  String get cloudWebdavSectionTitle => 'WebDAV（坚果云 / NAS）';
+  @override
+  String get cloudPhotoSectionTitle => '照片同步';
+  @override
+  String get webdavServerUrlLabel => '服务器地址（强制 HTTPS，禁明文 HTTP）';
+  @override
+  String get webdavServerUrlHint => '例如 https://dav.jianguoyun.com/dav/';
+  @override
+  String get webdavRootFolderLabel => '备份根目录';
+  @override
+  String get webdavUsernameLabel => '用户名（Basic Auth）';
+  @override
+  String get webdavAppPasswordLabel => '应用密码（独立 Keystore 槽位）';
+  @override
+  String get webdavNutstoreTip => '坚果云请在网页端「安全选项 → 第三方应用管理」生成应用密码，勿填账号登录密码。';
+  @override
+  String get webdavCertTile => '局域网自签证书指纹';
+  @override
+  String get webdavCertNone => '尚未信任自签证书';
+  @override
+  String webdavCertTrusted(String hostPort) => '已信任 $hostPort';
+  @override
+  String get webdavTestConnection => '测试连接';
+  @override
+  String get webdavSaveEnable => '保存并启用';
+  @override
+  String get webdavSaved => 'WebDAV 已保存并启用';
+  @override
+  String get webdavTestOk => '连接测试通过：鉴权有效，目录可读写';
+  @override
+  String get webdavCertFirstTitle => '验证服务器自签证书';
+  @override
+  String webdavCertFirstBody(
+    String hostPort,
+    String validity,
+    String fingerprint,
+  ) =>
+      '服务器 $hostPort 使用自签证书，有效期 $validity。\nSHA-256 指纹：\n$fingerprint\n确认这是你要连接的服务器后再信任。';
+  @override
+  String get webdavCertRotateTitle => '服务器证书已变更';
+  @override
+  String webdavCertRotateBody(String hostPort) =>
+      '服务器 $hostPort 的证书指纹与已保存的不一致。若你未更换服务器或证书，可能存在中间人攻击风险。';
+  @override
+  String get webdavCertOldFp => '旧指纹';
+  @override
+  String get webdavCertNewFp => '新指纹';
+  @override
+  String get webdavCertTrustAction => '信任并连接';
+  @override
+  String get webdavCertCancelRecommended => '取消（推荐）';
+  @override
+  String get cloudConnectedTitle => '阿里云盘已连接';
+  @override
+  String get cloudKeystoreProtected => 'Keystore 保护';
+  @override
+  String cloudV5Dir(String root) => '目录：/$root/v5';
+  @override
+  String get cloudReauthCardTitle => '登录已失效，需重新授权';
+  @override
+  String get cloudReauthCardBody => '自动云备份与照片同步已暂停；本机自动备份不受影响。重新登录后自动恢复。';
+  @override
+  String get cloudReauthReconnect => '重新连接阿里云盘';
+  @override
+  String get cloudPhotoCardTitle => '明细照片增量同步';
+  @override
+  String get cloudPhotoCardHint =>
+      '云端 .rstar 不含大图更省流量；仅同步明细原图（成员头像仅随本机 .rstar 备份）';
+  @override
+  String cloudPhotoBriefSynced(int synced, int pending) =>
+      '已同步 $synced 张 · 待上传 $pending 张';
+  @override
+  String get cloudUploadNow => '立即上传到阿里云盘';
+
+  @override
+  String get quickSyncDialogTitle => '检测到云端有较新备份';
+  @override
+  String quickSyncDialogBody(String target, String device, String time) =>
+      '云端（$target · $device · $time）的快照与本机上次同步记录不一致。为避免静默覆盖，请选择处理方式：';
+  @override
+  String get quickSyncBulletRestore => '恢复云端（推荐）：先用云端快照替换本机，恢复前自动保留安全副本。';
+  @override
+  String get quickSyncBulletKeep => '保留本机覆盖：以本机当前账本生成新快照并上传，覆盖云端最新版本。';
+  @override
+  String get quickSyncRestoreAction => '恢复云端（自动留安全副本）';
+  @override
+  String get quickSyncKeepLocalAction => '保留本机覆盖';
+  @override
+  String get quickSyncLaterAction => '稍后处理';
+  @override
+  String get quickSyncRestoring => '正在恢复云端备份…';
+  @override
+  String get quickSyncRestoreFailed => '恢复云端失败';
+  @override
+  String get quickSyncTargetAlipan => '阿里云盘';
+  @override
+  String get quickSyncTargetWebdav => 'WebDAV';
+  @override
+  String backupWifiConfirmBodyTarget(String target) =>
+      '已开启「仅 Wi-Fi 连接时云备份」，当前未连接免费 Wi-Fi。继续本次手动上传到 $target 将消耗移动流量。';
+  @override
+  String get backupWifiConfirmOnceHint =>
+      '本次授权仅对当前这一次操作生效，不会关闭「仅 Wi-Fi」开关；自动云备份仍会等待 Wi-Fi。';
+  @override
+  String get cloudPlainUploadGoPassword => '先去设密码（启用 AES-256）';
+  @override
+  String get backupPackageDetectedTitle => '检测到标准账单包';
+  @override
+  String get backupPackageDetectedBody =>
+      '检测到这是单账本可读导出包，而非整机备份。可一键前往「账单导入导出」追加导入。';
+  @override
+  String get backupGoImportExport => '前往账单导入导出';
+  @override
+  String get ledgerBackupDetectedTitle => '检测到这是 R星记账备份包';
+  @override
+  String get ledgerBackupDetectedBody =>
+      '这是整机备份包（.rstar 或旧版 .db），而非标准账单包。可一键前往「备份与恢复」恢复。';
+  @override
+  String get ledgerGoBackup => '前往备份与恢复';
+  @override
+  String get rstarPhotoExternalPairHint =>
+      '云端 .rstar 不含大图，将按云端增量照片清单配对；只恢复账本时不会改动照片代，成员头像仅随本机备份恢复。';
+  @override
+  String rstarRestoreSelectedCount(int count) => '恢复所选 $count 项';
+  @override
+  String rstarDomainLedgerSub(int count) => '整本账本与全部明细（$count 笔）';
+  @override
+  String get rstarDomainSettingsSub => '仅覆盖白名单设置键，不产生悬空引用';
+  @override
+  String rstarDomainRulesSub(int subscriptions) =>
+      '自动记账覆盖项与 $subscriptions 个受管订阅';
+  @override
+  String get rstarDomainPhotosSub => '依赖账本；本机包含头像，云端按明细图配对';
 }
 
 /// 英文文案。
@@ -16679,12 +17120,12 @@ class RstarStringsEn extends RstarStrings {
   String get backupWifiConfirmationRequired =>
       'You are on mobile data; confirmation is required to continue';
   @override
-  String get backupWifiConfirmTitle => 'Continue using mobile data?';
+  String get backupWifiConfirmTitle => 'You are on mobile data';
   @override
   String get backupWifiConfirmBody =>
-      'You are not on Wi-Fi. Continuing uses mobile data to upload or sync backups.';
+      '"Wi-Fi only cloud backup" is on and you are not connected to unmetered Wi-Fi. Continuing this manual action uses mobile data.';
   @override
-  String get backupWifiConfirmContinue => 'Continue with mobile data';
+  String get backupWifiConfirmContinue => 'Upload anyway';
   @override
   String get backupQuickSyncConflictTitle => 'A newer cloud backup exists';
   @override
@@ -18446,18 +18887,25 @@ class RstarStringsEn extends RstarStrings {
   String get backupErrorSettingsRestoreNoTarget =>
       'Target database is missing, so settings cannot be written back; the ticket is kept until the target is repaired or startup recovery finishes';
   @override
-  String get cloudPlainUploadRiskTitle => 'Upload an unencrypted backup?';
+  String get cloudPlainUploadRiskTitle => 'No backup password set';
   @override
   String get cloudPlainUploadRiskBody =>
-      'No backup password is set, so this backup package will be uploaded unencrypted (plaintext); anyone with access to the cloud files can read its books, settings, and rules. This acknowledgement is needed only once.';
+      'You have not set a backup password. If you continue, an unencrypted plaintext .rstar backup will be stored in the cloud (cloud credentials and privacy switches are still stripped, but the storage provider can read your book contents).';
   @override
-  String get cloudPlainUploadRiskConfirm => 'Upload anyway';
+  String get cloudPlainUploadRiskConfirm =>
+      'I understand the risk, upload plaintext';
   @override
   String get cloudPlainUploadNeedsPassword =>
       'No backup password is set: automatic upload was skipped. Set a backup password or manually confirm a plaintext upload';
   @override
   String get cloudPlainUploadAckRequired =>
       'Plaintext upload risk not acknowledged; upload cancelled';
+  @override
+  String get cloudPlainUploadGoPasswordHint =>
+      'Set a password first (recommended): local and cloud backups then use AES-256 end-to-end encryption.';
+  @override
+  String get cloudPlainUploadRiskConfirmHint =>
+      'Upload plaintext: remembers this acknowledgement on this device (not synced) so you are not asked again; legacy plaintext .db is never produced.';
   @override
   String get webdavErrorInvalidEndpoint =>
       'Invalid WebDAV address. Enter an HTTPS URL.';
@@ -18577,4 +19025,318 @@ class RstarStringsEn extends RstarStrings {
   @override
   String rstarPhotoMissingSummary(int count, String keys) =>
       'Missing $count referenced photos: $keys';
+
+  @override
+  String get backupSyncTitle => 'Backup & sync';
+  @override
+  String get settingsBackupSubtitle =>
+      'Unified local, Aliyun Drive and WebDAV backup, restore and sync';
+  @override
+  String get backupHelpTitle => 'Compatibility & restore help';
+  @override
+  String get backupOverviewOk => 'Backup protection healthy';
+  @override
+  String get backupOverviewOff => 'Auto backup is off';
+  @override
+  String get backupOverviewNever => 'No backup yet';
+  @override
+  String backupLastSummary(String detail, String time) =>
+      'Last: $time · $detail';
+  @override
+  String get backupContentSummary =>
+      'Backup contents (fixed full domains): books & entries · app settings · auto bookkeeping rules · local originals & avatars (cloud syncs entry photos incrementally); credentials and network switches are never included.';
+  @override
+  String get backupTargetsTitle => 'Backup targets';
+  @override
+  String get backupTargetLocal => 'Local folder';
+  @override
+  String backupTargetLocalSub(int count) => count == 1
+      ? '1 copy · available offline · entries & original avatars'
+      : '$count copies · available offline · entries & original avatars';
+  @override
+  String get backupTargetAlipan => 'Aliyun Drive';
+  @override
+  String get backupTargetWebdav => 'WebDAV (Nutstore / NAS)';
+  @override
+  String backupCloudEntryConnected(String time) =>
+      'Connected · uploaded to v5 at $time';
+  @override
+  String get backupCloudEntryReauth => 'Sign in again required';
+  @override
+  String get backupWebdavNotConfigured => 'Not configured';
+  @override
+  String backupPhotoBrief(int synced, int pending, String mode) =>
+      '$synced entry photos synced · $pending pending · $mode';
+  @override
+  String get backupPolicyTitle => 'Policy & encryption';
+  @override
+  String backupPolicySummary(
+    String interval,
+    String retention,
+    String password,
+  ) => '$interval · $retention · $password';
+  @override
+  String backupRetentionCountShort(int count) =>
+      count == 1 ? 'Keep 1 copy' : 'Keep $count copies';
+  @override
+  String backupRetentionDaysShort(int days) => 'Keep $days days';
+  @override
+  String get backupPasswordSetShort => 'Password set';
+  @override
+  String get backupPasswordNotSetShort => 'No password';
+  @override
+  String get backupRecentTitle => 'Recent backups';
+  @override
+  String get backupHistoryAll => 'All history';
+  @override
+  String get backupFilterAll => 'All';
+  @override
+  String get backupFilterLocal => 'Local';
+  @override
+  String get backupFilterAlipan => 'Aliyun Drive';
+  @override
+  String get backupFilterWebdav => 'WebDAV';
+  @override
+  String get backupTagLocal => 'Local';
+  @override
+  String get backupTagAlipan => 'Aliyun Drive';
+  @override
+  String get backupTagWebdav => 'WebDAV';
+  @override
+  String get backupTagLocked => 'Locked';
+  @override
+  String get backupTagLegacyDb => 'Legacy .db';
+  @override
+  String get backupLock => 'Lock (never auto-delete)';
+  @override
+  String get backupUnlock => 'Unlock';
+  @override
+  String get backupDeleteAction => 'Delete (cannot be undone)';
+  @override
+  String get backupLockedToast =>
+      'Locked. Automatic cleanup will never delete it';
+  @override
+  String get backupUnlockedToast => 'Unlocked';
+  @override
+  String get backupCloudEmptiedHint =>
+      'Cloud backups were emptied while this device still points at an old snapshot. Upload this device again or restore another backup.';
+  @override
+  String get backupManage => 'Manage';
+
+  @override
+  String get backupAutoPageTitle => 'Auto backup & retention';
+  @override
+  String get backupAutoEnableTitle => 'Auto backup in app';
+  @override
+  String get backupAutoEnableHint =>
+      'Checks local and cloud targets together on startup/resume using the interval';
+  @override
+  String get backupIntervalTitle => 'Check interval (5 minute debounce)';
+  @override
+  String backupIntervalHourLabel(int hours) =>
+      hours == 1 ? '1 hour' : '$hours hours';
+  @override
+  String backupIntervalDayLabel(int days) => days == 1 ? '1 day' : '$days days';
+  @override
+  String get backupQuickSyncTitle =>
+      'Quick sync (multi-device, off by default)';
+  @override
+  String get backupQuickSyncHint =>
+      'Compares the latest cloud snapshot ID with the local write sequence (no clocks). A newer cloud copy asks before overwriting anything.';
+  @override
+  String get backupWifiOnlyTitle => 'Cloud backup on Wi-Fi only';
+  @override
+  String get backupWifiOnlyHint =>
+      'Automatic cloud backup and photo sync wait for unmetered Wi-Fi; manual actions can use mobile data after confirmation.';
+  @override
+  String get backupWifiOnlyShort => 'Wi-Fi only';
+  @override
+  String get backupAnyNetworkShort => 'Mobile data allowed';
+  @override
+  String get backupDeviceNameTitle => 'Device name';
+  @override
+  String get backupDeviceNameHint =>
+      'A short install ID is appended to avoid same-model collisions; local only, never in settings backup';
+  @override
+  String get backupDeviceNameEditTitle => 'Edit device name';
+  @override
+  String get backupDeviceNameEditHint =>
+      'Leave blank to use the system device name';
+  @override
+  String get backupDeviceNameSaved => 'Device name saved';
+  @override
+  String get backupRetentionSectionTitle =>
+      'Automatic retention (per target, auto pool only)';
+  @override
+  String get backupRetentionModeCount => 'Keep by count';
+  @override
+  String get backupRetentionModeDays => 'Keep by days';
+  @override
+  String backupRetentionCountChip(int count) =>
+      count == 1 ? '1 copy' : '$count copies';
+  @override
+  String backupRetentionDayChip(int days) => '$days days';
+  @override
+  String backupRetentionHintCount(int count) =>
+      'Keep the newest $count automatic backups (legacy 3 is preserved); manual, locked, and pre-existing files are never auto-deleted. Cloud deletion cannot be undone by this app.';
+  @override
+  String backupRetentionHintDays(int days) =>
+      'Keep automatic backups within $days days; manual, locked, and pre-existing files are never auto-deleted. Cloud deletion cannot be undone by this app.';
+  @override
+  String get backupRetentionFloorHint =>
+      'Days mode always keeps at least 3 auto backups';
+  @override
+  String get backupPasswordManageTitle => 'Backup password (Android Keystore)';
+  @override
+  String get backupPasswordManageAction => 'Manage';
+
+  @override
+  String get cloudTargetsTitle => 'Cloud targets & WebDAV';
+  @override
+  String get cloudAlipanSectionTitle => 'Aliyun Drive';
+  @override
+  String get cloudWebdavSectionTitle => 'WebDAV (Nutstore / NAS)';
+  @override
+  String get cloudPhotoSectionTitle => 'Photo sync';
+  @override
+  String get webdavServerUrlLabel =>
+      'Server URL (HTTPS required, plain HTTP blocked)';
+  @override
+  String get webdavServerUrlHint => 'e.g. https://dav.jianguoyun.com/dav/';
+  @override
+  String get webdavRootFolderLabel => 'Backup root folder';
+  @override
+  String get webdavUsernameLabel => 'Username (Basic Auth)';
+  @override
+  String get webdavAppPasswordLabel => 'App password (separate Keystore slot)';
+  @override
+  String get webdavNutstoreTip =>
+      'For Nutstore, create an app password in Security Options → Third-party apps on the website; do not use your login password.';
+  @override
+  String get webdavCertTile => 'LAN self-signed certificate fingerprint';
+  @override
+  String get webdavCertNone => 'No self-signed certificate trusted yet';
+  @override
+  String webdavCertTrusted(String hostPort) => 'Trusted $hostPort';
+  @override
+  String get webdavTestConnection => 'Test connection';
+  @override
+  String get webdavSaveEnable => 'Save & enable';
+  @override
+  String get webdavSaved => 'WebDAV saved and enabled';
+  @override
+  String get webdavTestOk =>
+      'Connection test passed: auth valid, folder read/write';
+  @override
+  String get webdavCertFirstTitle => 'Verify self-signed server certificate';
+  @override
+  String webdavCertFirstBody(
+    String hostPort,
+    String validity,
+    String fingerprint,
+  ) =>
+      'Server $hostPort uses a self-signed certificate valid $validity.\nSHA-256 fingerprint:\n$fingerprint\nTrust it only if this is the server you expect.';
+  @override
+  String get webdavCertRotateTitle => 'Server certificate changed';
+  @override
+  String webdavCertRotateBody(String hostPort) =>
+      'The certificate fingerprint for $hostPort no longer matches the saved value. If you did not change the server or certificate, this may be a man-in-the-middle attack.';
+  @override
+  String get webdavCertOldFp => 'Old fingerprint';
+  @override
+  String get webdavCertNewFp => 'New fingerprint';
+  @override
+  String get webdavCertTrustAction => 'Trust & connect';
+  @override
+  String get webdavCertCancelRecommended => 'Cancel (recommended)';
+  @override
+  String get cloudConnectedTitle => 'Aliyun Drive connected';
+  @override
+  String get cloudKeystoreProtected => 'Keystore protected';
+  @override
+  String cloudV5Dir(String root) => 'Folder: /$root/v5';
+  @override
+  String get cloudReauthCardTitle =>
+      'Sign-in expired, reauthorization required';
+  @override
+  String get cloudReauthCardBody =>
+      'Automatic cloud backup and photo sync are paused; local auto backup still runs. Signing in again resumes them.';
+  @override
+  String get cloudReauthReconnect => 'Reconnect Aliyun Drive';
+  @override
+  String get cloudPhotoCardTitle => 'Incremental entry-photo sync';
+  @override
+  String get cloudPhotoCardHint =>
+      'Cloud .rstar omits full-size photos to save data; only entry originals sync (member avatars stay in local .rstar backups).';
+  @override
+  String cloudPhotoBriefSynced(int synced, int pending) =>
+      '$synced synced · $pending pending upload';
+  @override
+  String get cloudUploadNow => 'Upload to Aliyun Drive now';
+
+  @override
+  String get quickSyncDialogTitle => 'A newer cloud backup was found';
+  @override
+  String quickSyncDialogBody(String target, String device, String time) =>
+      'The cloud snapshot ($target · $device · $time) differs from this device\'s last sync. To avoid overwriting silently, choose what to do:';
+  @override
+  String get quickSyncBulletRestore =>
+      'Restore cloud (recommended): replace this device with the cloud snapshot and keep a safety copy first.';
+  @override
+  String get quickSyncBulletKeep =>
+      'Keep this device: create a new snapshot and upload it over the latest cloud version.';
+  @override
+  String get quickSyncRestoreAction => 'Restore cloud (keep safety copy)';
+  @override
+  String get quickSyncKeepLocalAction => 'Keep this device and overwrite';
+  @override
+  String get quickSyncLaterAction => 'Ask later';
+  @override
+  String get quickSyncRestoring => 'Restoring the cloud backup…';
+  @override
+  String get quickSyncRestoreFailed => 'Cloud restore failed';
+  @override
+  String get quickSyncTargetAlipan => 'Aliyun Drive';
+  @override
+  String get quickSyncTargetWebdav => 'WebDAV';
+  @override
+  String backupWifiConfirmBodyTarget(String target) =>
+      '"Wi-Fi only cloud backup" is on and no unmetered Wi-Fi is connected. Continuing this manual upload to $target uses mobile data.';
+  @override
+  String get backupWifiConfirmOnceHint =>
+      'This permission applies only to this one action and does not turn off "Wi-Fi only"; automatic cloud backup still waits for Wi-Fi.';
+  @override
+  String get cloudPlainUploadGoPassword => 'Set a password first (AES-256)';
+  @override
+  String get backupPackageDetectedTitle => 'Standard book package detected';
+  @override
+  String get backupPackageDetectedBody =>
+      'This is a single-book readable export, not a full-device backup. You can jump to Import & Export to append-import it.';
+  @override
+  String get backupGoImportExport => 'Go to Import & Export';
+  @override
+  String get ledgerBackupDetectedTitle => 'Rstar backup package detected';
+  @override
+  String get ledgerBackupDetectedBody =>
+      'This is a full-device backup (.rstar or legacy .db), not a standard book package. You can jump to Backup & sync to restore it.';
+  @override
+  String get ledgerGoBackup => 'Go to Backup & sync';
+  @override
+  String get rstarPhotoExternalPairHint =>
+      'Cloud .rstar omits full-size photos and pairs with the cloud incremental photo manifest. Restoring the book only leaves the photo generation untouched; member avatars come only from local backups.';
+  @override
+  String rstarRestoreSelectedCount(int count) =>
+      count == 1 ? 'Restore 1 item' : 'Restore $count items';
+  @override
+  String rstarDomainLedgerSub(int count) =>
+      count == 1 ? 'Whole book with 1 entry' : 'Whole book with $count entries';
+  @override
+  String get rstarDomainSettingsSub =>
+      'Overwrites whitelisted settings keys only; no dangling references';
+  @override
+  String rstarDomainRulesSub(int subscriptions) =>
+      'Auto bookkeeping overrides and $subscriptions managed subscriptions';
+  @override
+  String get rstarDomainPhotosSub =>
+      'Requires the book; local includes avatars, cloud pairs entry photos';
 }

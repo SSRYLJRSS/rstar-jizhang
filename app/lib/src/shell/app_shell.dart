@@ -20,10 +20,23 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../cloud/backup_coordinator.dart';
+import '../cloud/alipan_cloud.dart';
+import '../cloud/backup_quick_sync.dart';
+import '../cloud/cloud_restore.dart';
+import '../cloud/cloud_restore_temp.dart';
+import '../cloud/photo_sync.dart' show CloudFile;
 import '../cloud/photo_sync_service.dart';
+import '../cloud/photo_restore_service.dart';
+import '../cloud/webdav_backend.dart';
+import '../cloud/webdav_credentials.dart';
 import '../currency.dart';
 import '../cycle_runner.dart';
 import '../db.dart';
+import '../backup_settings.dart'
+    show
+        compareRstarBackupNamesNewestFirst,
+        parseBackupFileNameMs,
+        parseRstarBackupName;
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../feature_flags.dart';
@@ -37,9 +50,12 @@ import '../pages/accounts_page.dart';
 import '../pages/books/book_form_sheet.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
+import '../platform/storage_space.dart' show ensureStorageSpace;
 import '../pages/charts_page.dart';
 import '../pages/auto/rules_feed_scheduler.dart';
 import '../pages/home_page.dart';
+import '../pages/widgets/backup_confirm_dialogs.dart';
+import '../rstar_restore_flow.dart' show commitRstarRestoreFromPath;
 import '../rust/api.dart';
 import '../theme_controller.dart';
 import '../update/update_flow.dart';
@@ -72,6 +88,13 @@ const int _bookMenuManage = -1;
 
 /// 账本菜单哨兵：打开新增账本表单。
 const int _bookMenuAdd = -2;
+
+/// 快速同步「恢复云端」测试注入（null = 真实下载 + 共享恢复管线）。
+///
+/// 返回 true 表示恢复提交成功（游标由弹窗流程回写）。
+@visibleForTesting
+Future<bool> Function(BuildContext context, QuickSyncTargetResult choice)?
+debugQuickSyncRestore;
 
 /// 切换账本后统一刷新（先切库，再刷新外壳与首页/账户/报表）。
 ///
@@ -331,6 +354,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// 报表顶栏标题（`2026-11` / `2026`，由图表页回调）。
   String _reportTitle = '';
   String _reportPresetLabel = '';
+  bool _quickSyncDialogOpen = false;
 
   @override
   void initState() {
@@ -348,6 +372,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // 顺序：先建/开库并落地账本上下文，再补跑到期周期，最后检查自动备份
     // （备份读配置依赖已打开的库；并行会撞上「数据库未打开」）。
     unawaited(_startupTasks());
+    BackupCoordinator.instance.quickSyncState.addListener(_onQuickSyncState);
+    _onQuickSyncState();
   }
 
   /// 启动序列：账本上下文 → 升级提示 → 自动镜像同步 → 周期补跑 → 自动备份。
@@ -429,7 +455,184 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void dispose() {
     PlatformChannel.onSystemDateChanged = null;
     WidgetsBinding.instance.removeObserver(this);
+    BackupCoordinator.instance.quickSyncState.removeListener(_onQuickSyncState);
     super.dispose();
+  }
+
+  void _onQuickSyncState() {
+    if (!mounted || _quickSyncDialogOpen) return;
+    if (BackupCoordinator.instance.quickSyncState.value?.firstChoice == null) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_handleQuickSyncChoices());
+    });
+  }
+
+  /// 快速同步二选一弹窗（B4）：恢复云端 / 保留本机覆盖 / 稍后处理。
+  Future<void> _handleQuickSyncChoices() async {
+    if (_quickSyncDialogOpen || !mounted) return;
+    _quickSyncDialogOpen = true;
+    try {
+      while (mounted) {
+        final choice =
+            BackupCoordinator.instance.quickSyncState.value?.firstChoice;
+        if (choice == null) break;
+        final s = stringsOf(context);
+        final targetName = choice.targetId == kBackupSyncTargetWebDav
+            ? s.quickSyncTargetWebdav
+            : s.quickSyncTargetAlipan;
+        final remoteName = choice.result.remote?.name ?? '';
+        final parsed = parseRstarBackupName(remoteName);
+        final deviceName = parsed == null || parsed.deviceName.isEmpty
+            ? s.appName
+            : parsed.deviceName;
+        final timeMs = parseBackupFileNameMs(remoteName);
+        final timeText = timeMs != null && timeMs > 0
+            ? localMmddHhmm(timeMs)
+            : remoteName;
+        final action = await showQuickSyncDecisionDialog(
+          context: context,
+          targetName: targetName,
+          deviceName: deviceName,
+          timeText: timeText,
+        );
+        if (!mounted) break;
+        if (action == null || action == QuickSyncDialogAction.later) {
+          BackupCoordinator.instance.acknowledgeRemoteRestoreChoice(choice);
+          continue;
+        }
+        if (action == QuickSyncDialogAction.restore) {
+          final injected = debugQuickSyncRestore;
+          final ok = injected != null
+              ? await injected(context, choice)
+              : await _restoreRemoteQuickSync(choice);
+          if (!mounted) break;
+          if (!ok) {
+            // 恢复失败/取消：保留待选择状态，退出本次循环避免立刻重弹。
+            _toast(s.quickSyncRestoreFailed);
+            break;
+          }
+          BackupCoordinator.instance.acknowledgeRemoteRestoreChoice(choice);
+          await _refreshAll();
+          continue;
+        }
+        // 保留本机覆盖：先按仅 Wi-Fi 口径尝试，需确认时弹移动网络确认。
+        var result = await BackupCoordinator.instance
+            .keepLocalQuickSyncOverride(choice: choice, allowCellular: false);
+        if (!mounted) break;
+        if (result.needsWifiConfirmation) {
+          final confirmed = await showMobileUploadConfirmDialog(
+            context: context,
+            targetName: targetName,
+          );
+          if (!mounted) break;
+          if (confirmed) {
+            result = await BackupCoordinator.instance
+                .keepLocalQuickSyncOverride(
+                  choice: choice,
+                  allowCellular: true,
+                );
+          }
+        }
+        if (!mounted) break;
+        if (result.succeeded) {
+          await _refreshAll();
+          continue;
+        }
+        if (result.error.isNotEmpty) {
+          _toast(userError(result.error, s, fallback: s.backupFailed));
+        }
+        break;
+      }
+    } finally {
+      _quickSyncDialogOpen = false;
+    }
+  }
+
+  /// 下载快速同步检测到的云端最新 `.rstar` 并走共享恢复管线；成功后回写游标。
+  Future<bool> _restoreRemoteQuickSync(QuickSyncTargetResult choice) async {
+    final remoteName = choice.result.remote?.name ?? '';
+    String? dest;
+    try {
+      CloudFile? file;
+      if (choice.targetId == kBackupSyncTargetWebDav) {
+        final credentials = await const WebDavCredentialStore().load();
+        if (credentials == null) return false;
+        final backend = WebDavBackend.fromCredentials(credentials);
+        final files = await backend.listV5BackupFiles();
+        for (final candidate in files) {
+          if (candidate.name == remoteName) {
+            file = candidate;
+            break;
+          }
+        }
+        file ??= _latestRstarFile(files);
+        if (file == null) return false;
+        final temp = await CloudRestoreTemp.directory();
+        await ensureStorageSpace(path: temp.path, requiredBytes: file.size);
+        dest = await CloudRestoreTemp.allocate('rstar');
+        await backend.download(file, dest);
+      } else {
+        final cloud = AlipanCloud();
+        final files = await cloud.listV5BackupFiles();
+        for (final candidate in files) {
+          if (candidate.name == remoteName) {
+            file = candidate;
+            break;
+          }
+        }
+        file ??= _latestRstarFile(files);
+        if (file == null) return false;
+        final temp = await CloudRestoreTemp.directory();
+        await ensureStorageSpace(path: temp.path, requiredBytes: file.size);
+        dest = await CloudRestoreTemp.allocate('rstar');
+        await cloud.download(file, dest);
+      }
+      if (!mounted) return false;
+      final targetPath = dest;
+      final restoredName = file.name;
+      final etag = file.etag;
+      final outcome = await commitRstarRestoreFromPath(
+        context: context,
+        path: targetPath,
+        name: restoredName,
+        cloudPasswordHint: true,
+        attachExternalPhotos: PhotoRestoreService.instance.attachExternalPhotos,
+      );
+      if (outcome.committed) {
+        try {
+          final remote = await BackupCoordinator.instance
+              .remoteReadableSnapshot(
+                targetId: choice.targetId,
+                name: restoredName,
+                etag: etag,
+              );
+          await BackupCoordinator.instance.recordRestoredRemote(
+            targetId: choice.targetId,
+            remote: remote,
+            dirtySeq: await BackupQuickSync.readDirtySeq(),
+          );
+        } catch (_) {
+          // 游标回写失败不推翻已成功的云端恢复。
+        }
+      }
+      return outcome.committed;
+    } catch (_) {
+      return false;
+    } finally {
+      await cleanupTempFile(dest);
+    }
+  }
+
+  CloudFile? _latestRstarFile(List<CloudFile> files) {
+    final candidates = files
+        .where((f) => f.name.toLowerCase().endsWith('.rstar'))
+        .toList(growable: false);
+    if (candidates.isEmpty) return null;
+    final sorted = List<CloudFile>.of(candidates)
+      ..sort((a, b) => compareRstarBackupNamesNewestFirst(a.name, b.name));
+    return sorted.first;
   }
 
   @override

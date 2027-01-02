@@ -256,7 +256,7 @@ void main() {
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final before = backupDir.listSync().map((e) => e.path).toList()..sort();
 
-    final ok = await BackupService.maybeAutoBackup();
+    final ok = await BackupService.runAutoLocalBackup();
 
     expect(ok, isFalse);
     expect(api.createRstarCalls, isEmpty);
@@ -284,7 +284,7 @@ void main() {
       ),
     );
 
-    final ok = await BackupService.maybeAutoBackup();
+    final ok = await BackupService.runAutoLocalBackup();
 
     expect(ok, isFalse);
     expect(api.createRstarCalls, isEmpty);
@@ -303,7 +303,7 @@ void main() {
     // 预设一个旧错误，验证成功后清空。
     api.configs[kBackupLastErrorKey] = 'old error';
 
-    final ok = await BackupService.maybeAutoBackup();
+    final ok = await BackupService.runAutoLocalBackup();
 
     expect(ok, isTrue);
     expect(api.createRstarCalls, hasLength(1));
@@ -331,7 +331,7 @@ void main() {
       ),
     );
 
-    final ok = await BackupService.maybeAutoBackup();
+    final ok = await BackupService.runAutoLocalBackup();
 
     expect(ok, isFalse);
     expect(api.createRstarCalls, isEmpty);

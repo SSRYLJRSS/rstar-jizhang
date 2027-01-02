@@ -33,6 +33,7 @@ import 'src/design/design_gallery_page.dart';
 import 'src/design/theme.dart';
 import 'src/pages/accounts_page.dart';
 import 'src/pages/auto_bookkeeping_page.dart';
+import 'src/pages/backup_auto_settings_page.dart';
 import 'src/pages/backup_page.dart';
 import 'src/pages/books_page.dart';
 import 'src/pages/budgets_page.dart';
@@ -473,7 +474,9 @@ class _RstarAppState extends State<RstarApp> {
             // 外壳入口（WP-17）：P1/P2 未实装项统一落占位页（入口必须在、不崩溃）
             '/search': (ctx) => const SearchPage(),
             '/backup': (ctx) => const BackupPage(),
+            '/backup-auto': (ctx) => const BackupAutoSettingsPage(),
             '/import-export': (ctx) => const ImportExportPage(),
+            // /cloud 保留为「云目标配置」兼容别名，防旧跳转崩溃。
             '/cloud': (ctx) => const CloudPage(),
             '/auto-bookkeeping': (ctx) => const AutoBookkeepingPage(),
             '/receivable': (ctx) => const ReceivablePage(),

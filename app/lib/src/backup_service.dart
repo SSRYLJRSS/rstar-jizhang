@@ -25,13 +25,11 @@ import 'backup_settings.dart';
 import 'cloud/alipan.dart';
 import 'cloud/backup_password_store.dart';
 import 'cloud/backup_quick_sync.dart';
-import 'cloud/cloud_restore_temp.dart';
 import 'cloud/recovery_coordinator.dart';
 import 'cloud/retention_engine.dart';
 import 'cloud/sha256.dart' as shared_sha256;
 import 'cloud/webdav_backend.dart';
 import 'cloud/webdav_credentials.dart';
-import 'db.dart';
 import 'format.dart';
 import 'l10n.dart';
 import 'network_gate.dart';
@@ -59,9 +57,6 @@ const String kAlipanUploadModeKey = 'alipan_upload_mode';
 /// 自动上传节奏：`instant` = 每笔账后（节流）；`daily` = App 运行时每日一次。
 const String kAlipanUploadInstant = 'instant';
 const String kAlipanUploadDaily = 'daily';
-
-/// 云端「包含加密备份包」开关。
-const String kCloudIncludeBundleKey = 'cloud_include_bundle';
 
 /// 上次已上传的加密包文件名（去重）。
 const String kCloudLastBundleNameKey = 'cloud_last_bundle_name';
@@ -449,21 +444,6 @@ class BackupService {
     }
   }
 
-  /// 自动云上传兼容入口：读取统一设置后委托 [tryAutoCloudUpload]。
-  ///
-  /// 快速同步开启时云上传只由 `BackupCoordinator.runQuickSyncIfEnabled()` 的
-  /// 快照 ID 比较驱动，旧即时入口不再绕过该检查。
-  static Future<void> maybeCloudUpload({required bool instant}) async {
-    if (!await _networkAllowed()) return;
-    BackupSettings settings;
-    try {
-      settings = await BackupSettingsStore.load();
-    } catch (_) {
-      return;
-    }
-    await tryAutoCloudUpload(settings: settings, instant: instant);
-  }
-
   /// 自动云上传核心：统一 Wi-Fi 门控、口令/明文 ack、退避与错误落盘。
   static Future<CloudAutoOutcome> tryAutoCloudUpload({
     required BackupSettings settings,
@@ -575,8 +555,7 @@ class BackupService {
   /// 统一上传管线：临时目录现打 `.rstar` → 上传到云端 `v5/` → 旧根目录分池清理。
   ///
   /// 「立即上传」与自动上传共用本方法；失败时抛出，由调用方决定 toast。
-  /// 只传 `.rstar`，绝不生成或上传 `.db` 快照，也不依赖本地备份目录与
-  /// `cloud_include_bundle` 开关。
+  /// 只传 `.rstar`，绝不生成或上传 `.db` 快照，也不依赖本地备份目录。
   static Future<CloudUploadOutcome> uploadLatest({
     bool auto = false,
     bool allowCellular = false,
@@ -995,63 +974,6 @@ class BackupService {
       }
     } catch (_) {
       // 配置不可读时跳过迁移。
-    }
-  }
-
-  /// 自动备份检查（App 启动 / 回前台时调用）。
-  ///
-  /// 有已存口令 → 生成 v5 `embedded` AES-256 加密包（含规则与订阅）；
-  /// 无已存口令（或口令不可用）→ 跳过本轮，不生成明文包、不写/覆盖 `.rstar`、
-  /// 不推进成功时间，只写提示状态；密码子系统异常同样不降级明文。
-  static Future<bool> maybeAutoBackup() async {
-    // 恢复期间不写备份（库/照片代正在整组替换）。
-    if (RecoveryCoordinator.instance.inProgress) return false;
-    // 启动清理：进程被杀留下的云端恢复副本（>1h）。
-    unawaited(CloudRestoreTemp.cleanStale());
-    try {
-      await ensureDb();
-    } catch (_) {
-      // 库打不开由首页/外壳报错；这里不落「备份失败」，避免误导
-      return false;
-    }
-    await migrateLegacyCloudError();
-    await BackupSettingsStore.ensureMigratedOnce();
-    // 云盘「每日」节奏与本地自动备份开关相互独立
-    unawaited(maybeCloudUpload(instant: false));
-    final BackupSettings settings;
-    try {
-      settings = await BackupSettingsStore.load();
-    } catch (_) {
-      return false;
-    }
-    if (!settings.autoBackup) return false;
-    try {
-      final interval = settings.autoBackupIntervalHours;
-      final last = int.tryParse(await getConfig(key: kBackupLastMsKey)) ?? 0;
-      final lastAttempt =
-          int.tryParse(await getConfig(key: kBackupLastAttemptMsKey)) ?? 0;
-      final now = _nowMs();
-      if (!shouldRunAutoBackup(
-        nowMs: now,
-        lastMs: last,
-        intervalHours: interval,
-        lastAttemptMs: lastAttempt,
-      )) {
-        return false;
-      }
-      // 先持久化尝试时间，后续失败/被杀也受 5 分钟防抖保护。
-      await setConfig(key: kBackupLastAttemptMsKey, value: '$now');
-      return await runAutoLocalBackup();
-    } catch (e) {
-      try {
-        await setConfig(
-          key: kBackupLastErrorKey,
-          value: userError(e, _strings()),
-        );
-      } catch (_) {
-        // 忽略
-      }
-      return false;
     }
   }
 

@@ -68,7 +68,7 @@ void main() {
 
   test('默认浅色主色锁定为 fromSeed 生成值，主色柔底对 primary 文字达到 AA（浅/深/自选 seed）', () {
     final pure = ColorScheme.fromSeed(seedColor: Tokens.seed);
-    expect(pure.primary, const Color(0xFF3F5F90));
+    expect(pure.primary, const Color(0xFF415F91));
     expect(buildLightTheme().colorScheme.primary, pure.primary);
     for (final seed in <Color>[...Tokens.categoryPalette, Tokens.seed]) {
       for (final dark in <bool>[false, true]) {

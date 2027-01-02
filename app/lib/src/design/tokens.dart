@@ -22,8 +22,8 @@ abstract final class Tokens {
   // 颜色
   // ==========================================================================
 
-  /// M3 种子色（沿用旧 UI 强调色，ADR-0017 D2）。
-  static const Color seed = Color(0xFF2C7AD9);
+  /// M3 种子色（B4 统一定稿主题蓝）。
+  static const Color seed = Color(0xFF2266BE);
 
   /// 支出（负）— 浅色。
   static const Color expenseLight = Color(0xFFB3261E);
@@ -161,8 +161,8 @@ abstract final class Tokens {
   /// 强分隔 / 焦点线 — 深色白 16%。
   static const Color dividerStrongDark = Color(0x29FFFFFF);
 
-  /// 单蓝强调 — 浅色 `#2C7AD9`（与 [seed] 同值）。
-  static const Color accentLight = Color(0xFF2C7AD9);
+  /// 单蓝强调 — 浅色 `#2266BE`（与 [seed] 同值）。
+  static const Color accentLight = Color(0xFF2266BE);
 
   /// 单蓝强调 — 深色 `#7FB5EC`。
   static const Color accentDark = Color(0xFF7FB5EC);

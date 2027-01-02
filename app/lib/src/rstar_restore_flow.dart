@@ -303,6 +303,21 @@ String _v5DomainLabel(RstarStrings s, RstarBackupDomain domain) =>
       RstarBackupDomain.photos => s.rstarDomainPhotos,
     };
 
+String _v5DomainSubtitle(
+  RstarStrings s,
+  RstarBackupDomain domain,
+  RstarRestorePreviewDto preview,
+) => switch (domain) {
+  RstarBackupDomain.ledger => s.rstarDomainLedgerSub(
+    preview.detailCount.toInt(),
+  ),
+  RstarBackupDomain.settings => s.rstarDomainSettingsSub,
+  RstarBackupDomain.rules => s.rstarDomainRulesSub(
+    preview.ruleSubscriptionCount.toInt(),
+  ),
+  RstarBackupDomain.photos => s.rstarDomainPhotosSub,
+};
+
 Future<Set<RstarBackupDomain>?> _showV5DomainDialog(
   BuildContext context,
   RstarRestorePreviewDto preview,
@@ -354,29 +369,61 @@ Future<Set<RstarBackupDomain>?> _showV5DomainDialog(
                   ],
                   const SizedBox(height: 8),
                   Text(s.rstarV5SelectionHint),
+                  if (preview.externalPhotoManifestRequired) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(Tokens.s12),
+                      decoration: BoxDecoration(
+                        color: Theme.of(ctx).colorScheme.secondaryContainer,
+                        borderRadius: BorderRadius.circular(Tokens.r12),
+                      ),
+                      child: Text(
+                        s.rstarPhotoExternalPairHint,
+                        style: Theme.of(ctx).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 4),
                   for (final d in RstarBackupDomain.values)
                     if (available.contains(d) &&
                         (d != RstarBackupDomain.photos || hasLedger))
-                      CheckboxListTile(
-                        key: Key('rstar-domain-${d.name}'),
-                        contentPadding: EdgeInsets.zero,
-                        controlAffinity: ListTileControlAffinity.leading,
-                        value: selected.contains(d),
-                        onChanged: (v) => setLocal(() {
-                          if (v == true) {
-                            selected.add(d);
-                            if (d == RstarBackupDomain.photos) {
-                              selected.add(RstarBackupDomain.ledger);
-                            }
-                          } else {
-                            selected.remove(d);
-                            if (d == RstarBackupDomain.ledger) {
-                              selected.remove(RstarBackupDomain.photos);
-                            }
-                          }
-                        }),
-                        title: Text(_v5DomainLabel(s, d)),
+                      Builder(
+                        builder: (BuildContext tileContext) {
+                          final isPhotos = d == RstarBackupDomain.photos;
+                          final ledgerSelected = selected.contains(
+                            RstarBackupDomain.ledger,
+                          );
+                          final enabled = !isPhotos || ledgerSelected;
+                          return CheckboxListTile(
+                            key: Key('rstar-domain-${d.name}'),
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            value: enabled && selected.contains(d),
+                            onChanged: enabled
+                                ? (v) => setLocal(() {
+                                    if (v == true) {
+                                      selected.add(d);
+                                      if (isPhotos) {
+                                        selected.add(RstarBackupDomain.ledger);
+                                      }
+                                    } else {
+                                      selected.remove(d);
+                                      if (d == RstarBackupDomain.ledger) {
+                                        selected.remove(
+                                          RstarBackupDomain.photos,
+                                        );
+                                      }
+                                    }
+                                  })
+                                : null,
+                            title: Text(_v5DomainLabel(s, d)),
+                            subtitle: Text(
+                              _v5DomainSubtitle(s, d, preview),
+                              style: Theme.of(tileContext).textTheme.bodySmall,
+                            ),
+                          );
+                        },
                       ),
                 ],
               ),
@@ -392,7 +439,7 @@ Future<Set<RstarBackupDomain>?> _showV5DomainDialog(
                     : () =>
                           Navigator.of(ctx)
                               .pop(<RstarBackupDomain>{...selected}),
-                child: Text(s.backupRestore),
+                child: Text(s.rstarRestoreSelectedCount(selected.length)),
               ),
             ],
           );

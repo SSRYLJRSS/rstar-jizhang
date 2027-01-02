@@ -23,6 +23,12 @@ const String kBackupSyncTargetWebDav = 'webdav';
 /// 写库递增序号（Rust 写门在每次实际写账本后递增）。
 const String kBackupDbDirtySeqKey = 'backup_db_dirty_seq';
 
+/// 上次 WebDAV 自动上传失败时间（毫秒；15 分钟退避用，Excluded 前缀）。
+const String kBackupLastWebDavFailMsKey = 'backup_last_webdav_fail_ms';
+
+/// WebDAV 自动上传失败后的退避窗口。
+const int kBackupWebDavRetryBackoffMs = 15 * 60 * 1000;
+
 /// 云端快照 ID。
 class BackupSyncedId {
   /// 创建。

@@ -219,25 +219,6 @@ class RetentionEngine {
       deleted: deleted,
     );
   }
-
-  /// 直接按显式策略清理（供旧 `prune(keep)` 兼容入口）。
-  static Future<RetentionSweepResult> sweepWithPolicy({
-    required RetentionTarget target,
-    required BackupRetentionMode mode,
-    int count = kBackupRetentionDefaultCount,
-    int days = kBackupRetentionDefaultDays,
-    required int nowMs,
-  }) {
-    return sweep(
-      target: target,
-      settings: BackupSettings(
-        retentionMode: mode,
-        retentionCount: count,
-        retentionDays: days,
-      ),
-      nowMs: nowMs,
-    );
-  }
 }
 
 Set<String> _lockBasesFromNames(Iterable<String> names) {

@@ -1,5 +1,5 @@
 // B3b 本地真实落盘命名：createRstarNow 命名 / 同秒 -1 冲突 / 返回 DTO 路径，
-// 以及 maybeCloudUpload(auto) 最终 `-auto.rstar` 名称；全部合成数据与临时目录。
+// 以及自动云上传最终 `-auto.rstar` 名称；全部合成数据与临时目录。
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -318,8 +318,11 @@ void main() {
     expect(File(first.path).existsSync(), isTrue);
   });
 
-  test('maybeCloudUpload(auto) 最终上传名 -auto.rstar，临时目录清理', () async {
-    await BackupService.maybeCloudUpload(instant: false);
+  test('tryAutoCloudUpload(auto) 最终上传名 -auto.rstar，临时目录清理', () async {
+    await BackupService.tryAutoCloudUpload(
+      settings: await BackupSettingsStore.load(),
+      instant: false,
+    );
     expect(api.configs[kAlipanLastErrorKey], anyOf(isNull, isEmpty));
     const expected = 'rstar-Pixel-8-Pro-a1b2-20260102-030405-auto.rstar';
     expect(transport.created.where((n) => n.endsWith('.rstar')), <String>[

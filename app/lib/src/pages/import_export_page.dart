@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../backup_service.dart';
 import '../calendar.dart';
+import '../cloud/backup_file_sniffer.dart';
 import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
@@ -1304,8 +1305,18 @@ class _ImportExportPageState extends State<ImportExportPage> {
       pickedPath = path;
       pickedCacheCopy = picked.cacheCopy;
       final name = picked.name.isNotEmpty ? picked.name : _fileNameOf(path);
+      final sniffed = BackupFileSniffer.sniff(path, name: name);
+      if (sniffed == BackupFileKind.rstar ||
+          sniffed == BackupFileKind.legacyDb) {
+        final goBackup = await _confirmBackupDetected();
+        if (!mounted) return;
+        if (goBackup == true) {
+          await Navigator.of(context).pushNamed('/backup');
+        }
+        return;
+      }
       final lower = path.toLowerCase();
-      if (lower.endsWith('.zip')) {
+      if (sniffed == BackupFileKind.ledgerPackage || lower.endsWith('.zip')) {
         attempt = 'ledger';
         await _openLedgerPackageReview(
           path: path,
@@ -1372,6 +1383,30 @@ class _ImportExportPageState extends State<ImportExportPage> {
         });
       }
     }
+  }
+
+  Future<bool?> _confirmBackupDetected() {
+    final s = stringsOf(context);
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey<String>('ledger-backup-detected-dialog'),
+        title: Text(s.ledgerBackupDetectedTitle),
+        content: Text(s.ledgerBackupDetectedBody),
+        actions: <Widget>[
+          TextButton(
+            key: const ValueKey<String>('ledger-backup-cancel'),
+            onPressed: () => Navigator.of(ctx).pop<bool>(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            key: const ValueKey<String>('ledger-backup-go'),
+            onPressed: () => Navigator.of(ctx).pop<bool>(true),
+            child: Text(s.ledgerGoBackup),
+          ),
+        ],
+      ),
+    );
   }
 
   String _firstCsvRecord(String path) {

@@ -151,13 +151,20 @@ class ManualBackupResult {
 /// 快速同步单目标检查结果。
 class QuickSyncTargetResult {
   /// 创建。
-  const QuickSyncTargetResult({required this.targetId, required this.result});
+  const QuickSyncTargetResult({
+    required this.targetId,
+    required this.result,
+    this.cloudEmptied = false,
+  });
 
   /// `alipan` / `webdav`。
   final String targetId;
 
   /// 决策结果。
   final QuickSyncResult result;
+
+  /// 本机仍持有旧游标、但远端快照列表为空（NB2 提示态）。
+  final bool cloudEmptied;
 }
 
 /// 一次快速同步入口检查结果（可由 B4 UI 监听/读取）。
@@ -177,6 +184,9 @@ class QuickSyncCheckResult {
   /// 是否任一目标需要用户二选一。
   bool get needsUserChoice =>
       results.any((r) => r.result.action == QuickSyncAction.needsUserChoice);
+
+  /// 是否任一目标出现「云端被清空但游标仍指向旧快照」。
+  bool get hasCloudEmptied => results.any((r) => r.cloudEmptied);
 
   /// 需要用户选择的第一个结果。
   QuickSyncTargetResult? get firstChoice {
@@ -429,6 +439,20 @@ class BackupCoordinator {
         skipped: true,
       );
     }
+    final now = _nowMs();
+    try {
+      final failMs =
+          int.tryParse(await getConfig(key: kBackupLastWebDavFailMsKey)) ?? 0;
+      if (failMs > 0 &&
+          (now < failMs || now - failMs < kBackupWebDavRetryBackoffMs)) {
+        return const BackupTargetOutcome(
+          target: BackupTargetKind.webdav,
+          skipped: true,
+        );
+      }
+    } catch (_) {
+      // 退避时间读取失败不阻断本次尝试。
+    }
     WebDavCredentials? credentials;
     try {
       credentials = await const WebDavCredentialStore().load();
@@ -440,6 +464,11 @@ class BackupCoordinator {
       final uploaded =
           await (debugWebDavUpload?.call(auto: true) ??
               BackupService.uploadLatestWebDav(auto: true));
+      try {
+        await setConfig(key: kBackupLastWebDavFailMsKey, value: '');
+      } catch (_) {
+        // 成功结果不因退避清理失败而回滚。
+      }
       return BackupTargetOutcome(
         target: BackupTargetKind.webdav,
         attempted: true,
@@ -447,6 +476,11 @@ class BackupCoordinator {
         uploadedName: uploaded.rstarName,
       );
     } catch (e) {
+      try {
+        await setConfig(key: kBackupLastWebDavFailMsKey, value: '$now');
+      } catch (_) {
+        // 失败时间落盘失败不掩盖本次失败。
+      }
       return BackupTargetOutcome(
         target: BackupTargetKind.webdav,
         attempted: true,
@@ -631,7 +665,9 @@ class BackupCoordinator {
     final webdav = await _checkWebDavQuickSync();
     if (webdav != null) results.add(webdav);
     final result = QuickSyncCheckResult(results: results);
-    quickSyncState.value = result.needsUserChoice ? result : null;
+    quickSyncState.value = (result.needsUserChoice || result.hasCloudEmptied)
+        ? result
+        : null;
     return result;
   }
 
@@ -670,6 +706,46 @@ class BackupCoordinator {
     }
   }
 
+  /// 读取 WebDAV `v5/meta` 中记录的包 SHA-256；meta 缺失/不可读返回空串。
+  Future<String> readWebDavV5MetaSha256(String rstarName) async {
+    final metaName = rstarName.toLowerCase().endsWith('.rstar')
+        ? '${rstarName.substring(0, rstarName.length - 6)}.meta.json'
+        : '$rstarName.meta.json';
+    try {
+      String? text;
+      if (debugWebDavMetaReader != null) {
+        text = await debugWebDavMetaReader!(metaName);
+      } else {
+        final credentials = await const WebDavCredentialStore().load();
+        if (credentials == null) return '';
+        text = await WebDavBackend.fromCredentials(credentials)
+            .readV5MetaText(metaName);
+      }
+      return BackupQuickSync.parseMetaSha256(text);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// 按目标读取远端可观察 meta 摘要，构造与快速同步检查一致的快照 ID。
+  Future<BackupSyncedId> remoteReadableSnapshot({
+    required String targetId,
+    required String name,
+    String etag = '',
+  }) async {
+    final normalized = targetId == kBackupSyncTargetWebDav
+        ? kBackupSyncTargetWebDav
+        : kBackupSyncTargetAlipan;
+    final sha = normalized == kBackupSyncTargetWebDav
+        ? await readWebDavV5MetaSha256(name)
+        : await readAlipanV5MetaSha256(name);
+    return BackupSyncedId(
+      name: name,
+      etag: normalized == kBackupSyncTargetWebDav ? etag : '',
+      sha256: sha,
+    );
+  }
+
   /// 快速同步二选一：用户选择「保留本机覆盖」时立即上传本机快照。
   ///
   /// 成功上传后由上传管线刷新对应目标游标，并只清除该目标待选择状态；
@@ -699,14 +775,12 @@ class BackupCoordinator {
     final current = quickSyncState.value;
     if (current == null) return;
     final remaining = current.results
-        .where(
-          (r) =>
-              r.targetId != targetId ||
-              r.result.action != QuickSyncAction.needsUserChoice,
-        )
+        .where((r) => r.targetId != targetId)
         .toList(growable: false);
     final next = QuickSyncCheckResult(results: remaining);
-    quickSyncState.value = next.needsUserChoice ? next : null;
+    quickSyncState.value = (next.needsUserChoice || next.hasCloudEmptied)
+        ? next
+        : null;
   }
 
   /// 快速同步单目标检查（阿里云盘/WebDAV 共用）：列出云端最新快照，空云端
@@ -761,7 +835,14 @@ class BackupCoordinator {
       if (decision.action == QuickSyncAction.uploadLocal) {
         await upload();
       }
-      return QuickSyncTargetResult(targetId: targetId, result: decision);
+      return QuickSyncTargetResult(
+        targetId: targetId,
+        result: decision,
+        cloudEmptied:
+            files.isEmpty &&
+            last != null &&
+            decision.action == QuickSyncAction.upToDate,
+      );
     } catch (_) {
       return null;
     }
