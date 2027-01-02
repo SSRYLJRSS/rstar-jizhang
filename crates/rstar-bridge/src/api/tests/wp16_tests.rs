@@ -7,8 +7,8 @@
 use super::*;
 
 use crate::api_impl::core::{
-    with_checked_tx_on, with_writable_book, with_writable_book_on, with_writable_book_resolved,
-    with_writable_book_value_on,
+    with_checked_gate_on, with_checked_tx_on, with_writable_book, with_writable_book_gate_on,
+    with_writable_book_on, with_writable_book_resolved, with_writable_book_value_on,
 };
 
 #[test]
@@ -243,4 +243,131 @@ fn write_entry_keeps_pre_gate_validation_error_order() {
         "{}",
         err.message
     );
+}
+
+fn dirty_seq_of(conn: &Connection) -> i64 {
+    rstar_storage::repo::ConfigRepo::new(conn)
+        .get(crate::api_impl::core::BACKUP_DB_DIRTY_SEQ_KEY)
+        .unwrap()
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+}
+
+#[test]
+fn writable_book_tx_bumps_dirty_seq_only_on_committed_row_changes() {
+    let conn = seeded();
+    assert_eq!(dirty_seq_of(&conn), 0, "初始序号为 0");
+
+    // 纯读闭包不改行：不推进序号。
+    with_writable_book_on(&conn, DEFAULT_BOOK_ID, |tx| {
+        let count: i64 = tx
+            .query_row("SELECT COUNT(*) FROM type_groups", [], |row| row.get(0))
+            .unwrap();
+        assert!(count >= 0);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(dirty_seq_of(&conn), 0, "纯读不得推进写库序号");
+
+    // 实际写入提交：同事务 +1。
+    with_writable_book_on(&conn, DEFAULT_BOOK_ID, |tx| {
+        CategoryRepo::new(tx).insert_group(&CategoryGroup {
+            book_id: DEFAULT_BOOK_ID,
+            detail_type: 0,
+            name: "wp16-dirty-1".into(),
+            ..Default::default()
+        })?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(dirty_seq_of(&conn), 1);
+
+    // 嵌套复用外层事务：整笔只推进一次。
+    with_writable_book_on(&conn, DEFAULT_BOOK_ID, |tx| {
+        CategoryRepo::new(tx).insert_group(&CategoryGroup {
+            book_id: DEFAULT_BOOK_ID,
+            detail_type: 0,
+            name: "wp16-dirty-2".into(),
+            ..Default::default()
+        })?;
+        with_writable_book_value_on(tx, DEFAULT_BOOK_ID, |_book, tx| {
+            CategoryRepo::new(tx).insert_group(&CategoryGroup {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: 0,
+                name: "wp16-dirty-3".into(),
+                ..Default::default()
+            })?;
+            Ok(())
+        })
+    })
+    .unwrap();
+    assert_eq!(dirty_seq_of(&conn), 2, "嵌套写只推进一次外层事务序号");
+
+    // 闭包失败回滚：不推进序号、不留下写入。
+    let err = with_writable_book_on(&conn, DEFAULT_BOOK_ID, |tx| -> Result<(), StorageError> {
+        CategoryRepo::new(tx).insert_group(&CategoryGroup {
+            book_id: DEFAULT_BOOK_ID,
+            detail_type: 0,
+            name: "wp16-dirty-rollback".into(),
+            ..Default::default()
+        })?;
+        Err(StorageError::Invalid("wp16-dirty-fail".into()))
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("wp16-dirty-fail"));
+    assert_eq!(dirty_seq_of(&conn), 2, "回滚不得推进写库序号");
+    assert!(conn.is_autocommit());
+    let rolled_back: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM type_groups WHERE name = 'wp16-dirty-rollback'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rolled_back, 0);
+}
+
+#[test]
+fn config_writes_do_not_bump_dirty_seq() {
+    let conn = seeded();
+    crate::api_impl::config::set_config_on(&conn, "theme_mode".into(), "dark".into()).unwrap();
+    crate::api_impl::config::set_config_on(&conn, "auto_backup".into(), "1".into()).unwrap();
+    let _ = crate::api_impl::config::get_config_on(&conn, "theme_mode".into()).unwrap();
+    assert_eq!(dirty_seq_of(&conn), 0, "配置写入不属于账本内容变更");
+}
+
+#[test]
+fn self_managed_gate_paths_bump_dirty_seq_after_commit() {
+    let conn = seeded();
+    with_checked_gate_on(
+        &conn,
+        |_| Ok(()),
+        |conn| rstar_storage::repo::ConfigRepo::new(conn).set("wp16_sidecar", "v"),
+    )
+    .unwrap();
+    assert_eq!(dirty_seq_of(&conn), 1, "自持事务入口写入后补记序号");
+
+    // 纯读不推进。
+    with_checked_gate_on(
+        &conn,
+        |_| Ok(()),
+        |conn| {
+            let _ = rstar_storage::repo::ConfigRepo::new(conn).get("wp16_sidecar")?;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(dirty_seq_of(&conn), 1);
+
+    with_writable_book_gate_on(&conn, DEFAULT_BOOK_ID, |conn| {
+        CategoryRepo::new(conn).insert_group(&CategoryGroup {
+            book_id: DEFAULT_BOOK_ID,
+            detail_type: 0,
+            name: "wp16-dirty-gate".into(),
+            ..Default::default()
+        })?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(dirty_seq_of(&conn), 2);
 }

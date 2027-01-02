@@ -108,6 +108,7 @@ class CloudFile {
     required this.name,
     required this.size,
     this.createdAt = '',
+    this.etag = '',
   });
 
   /// 云端 id。
@@ -121,6 +122,9 @@ class CloudFile {
 
   /// 服务器创建时间原文（仅展示/解析兜底）。
   final String createdAt;
+
+  /// 服务端 ETag（可为空/弱；WebDAV 提供，阿里云盘通常为空）。
+  final String etag;
 }
 
 /// 同名文件已存在（`check_name_mode: refuse` 的约定）。

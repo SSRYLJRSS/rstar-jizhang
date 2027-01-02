@@ -267,7 +267,8 @@ bool shouldRunAutoBackup({
 /// 是否处于最小 5 分钟防抖窗口内（针对上次尝试时间）。
 bool isAutoBackupDebounced({required int nowMs, required int lastAttemptMs}) {
   if (lastAttemptMs <= 0) return false;
-  if (nowMs < lastAttemptMs) return false;
+  // 系统时间回拨时无法判断真实间隔：保守跳过，等时钟恢复到窗口外再跑。
+  if (nowMs < lastAttemptMs) return true;
   return nowMs - lastAttemptMs < kBackupMinAutoDebounceMs;
 }
 
@@ -291,6 +292,14 @@ class BackupSettingsStore {
     }
   }
 
+  static Future<String> _readLegacyAlipanAuto() async {
+    try {
+      return await getConfig(key: kLegacyAlipanAutoKey);
+    } catch (_) {
+      return '';
+    }
+  }
+
   static Future<void> _write(String key, String value) async {
     await setConfig(key: key, value: value);
   }
@@ -298,7 +307,7 @@ class BackupSettingsStore {
   /// 读取统一设置（缺失键回落旧键兼容值与默认值）。
   static Future<BackupSettings> load() async {
     var autoRaw = await _read(kAutoBackupKey);
-    if (autoRaw.isEmpty) autoRaw = await _read(kLegacyAlipanAutoKey);
+    if (autoRaw.isEmpty) autoRaw = await _readLegacyAlipanAuto();
     final autoBackup = _parseBool(autoRaw, fallback: true);
 
     final intervalRaw = await _read(kAutoBackupIntervalKey);
@@ -369,7 +378,7 @@ class BackupSettingsStore {
     var changed = false;
 
     if ((await _read(kAutoBackupKey)).isEmpty) {
-      final legacyAuto = await _read(kLegacyAlipanAutoKey);
+      final legacyAuto = await _readLegacyAlipanAuto();
       await _write(
         kAutoBackupKey,
         legacyAuto.trim().isEmpty ? '1' : legacyAuto.trim(),
@@ -660,6 +669,48 @@ RstarBackupFileName? parseRstarBackupName(String name) {
     stamp: stamp,
     auto: match.namedGroup('kind') == 'auto',
     collisionIndex: collisionRaw == null ? 0 : int.parse(collisionRaw),
+  );
+}
+
+/// 把文件名中的 `YYYYMMDD-HHmmss`（UTC）解析为毫秒；非法返回 null。
+int? parseRstarBackupStampMs(String stamp) {
+  if (!RegExp(r'^\d{8}-\d{6}$').hasMatch(stamp)) return null;
+  final year = int.tryParse(stamp.substring(0, 4));
+  final month = int.tryParse(stamp.substring(4, 6));
+  final day = int.tryParse(stamp.substring(6, 8));
+  final hour = int.tryParse(stamp.substring(9, 11));
+  final minute = int.tryParse(stamp.substring(11, 13));
+  final second = int.tryParse(stamp.substring(13, 15));
+  if (year == null ||
+      month == null ||
+      day == null ||
+      hour == null ||
+      minute == null ||
+      second == null) {
+    return null;
+  }
+  final parsed = DateTime.utc(year, month, day, hour, minute, second);
+  if (parsed.year != year ||
+      parsed.month != month ||
+      parsed.day != day ||
+      parsed.hour != hour ||
+      parsed.minute != minute ||
+      parsed.second != second) {
+    return null;
+  }
+  return parsed.millisecondsSinceEpoch;
+}
+
+/// 文件名内嵌 UTC 时间戳（优先 B3b 规范名，旧名回退首个时间戳）。
+int? parseBackupFileNameMs(String name) {
+  final parsed = parseRstarBackupName(name);
+  if (parsed != null) return parseRstarBackupStampMs(parsed.stamp);
+  final match = RegExp(r'(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})')
+      .firstMatch(name);
+  if (match == null) return null;
+  return parseRstarBackupStampMs(
+    '${match.group(1)}${match.group(2)}${match.group(3)}-'
+    '${match.group(4)}${match.group(5)}${match.group(6)}',
   );
 }
 

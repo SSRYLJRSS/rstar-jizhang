@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../db.dart';
+import '../backup_network_policy.dart';
+import '../backup_settings.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../network_gate.dart';
@@ -300,6 +302,13 @@ class PhotoSyncService implements PhotoSyncController {
     // refresh 含多次配置读取；翻转后不继续探测连接或写 pending。
     if (!await _networkAllowed()) return;
     if (!_status.value.enabled) return;
+    // 仅 Wi-Fi 门控：自动照片增量同步只在非计费 Wi-Fi 执行，跳过时零状态写入。
+    final settings = await BackupSettingsStore.load();
+    final network = await BackupNetworkPolicy.decideWithSettings(
+      settings: settings,
+      manual: false,
+    );
+    if (network != BackupNetworkDecision.allowed) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now < _nextAttemptMs) return;
     var connected = false;
@@ -333,11 +342,53 @@ class PhotoSyncService implements PhotoSyncController {
       );
       return;
     }
-    await syncNow();
+    await _syncNowUnchecked();
   }
 
   @override
-  Future<PhotoSyncResult?> syncNow({PhotoDeleteConfirm? confirmDeletes}) async {
+  Future<PhotoSyncResult?> syncNow({
+    PhotoDeleteConfirm? confirmDeletes,
+    bool allowCellular = false,
+  }) async {
+    if (_running || _restorePaused) return null;
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      return null;
+    }
+    final settings = await BackupSettingsStore.load();
+    final network = await BackupNetworkPolicy.decideWithSettings(
+      settings: settings,
+      manual: true,
+      allowCellular: allowCellular,
+    );
+    if (network == BackupNetworkDecision.needsWifiConfirmation) {
+      throw const WifiConfirmationRequiredException();
+    }
+    if (network != BackupNetworkDecision.allowed) return null;
+    return _syncNowUnchecked(confirmDeletes: confirmDeletes);
+  }
+
+  /// 手动触发的显式结果版本：移动网络下不抛异常，返回 `needsWifiConfirmation`
+  /// 供 UI 弹确认框，确认后带 `allowCellular: true` 重调。
+  Future<PhotoSyncManualOutcome> syncNowWithNetwork({
+    PhotoDeleteConfirm? confirmDeletes,
+    bool allowCellular = false,
+  }) async {
+    try {
+      final result = await syncNow(
+        confirmDeletes: confirmDeletes,
+        allowCellular: allowCellular,
+      );
+      return PhotoSyncManualOutcome(result: result);
+    } on WifiConfirmationRequiredException {
+      return const PhotoSyncManualOutcome(needsWifiConfirmation: true);
+    }
+  }
+
+  Future<PhotoSyncResult?> _syncNowUnchecked({
+    PhotoDeleteConfirm? confirmDeletes,
+  }) async {
     // 恢复中不启动新一轮：换库/换代期间的快照与索引会互相覆盖。
     if (_running || _restorePaused) return null;
     // 总开关关闭：返回 null，不置锁、不 emit、不写 last_error/last_ms/退避。
@@ -471,4 +522,19 @@ class PhotoSyncService implements PhotoSyncController {
     }
     return false;
   }
+}
+
+/// 手动照片同步的网络门控结果（B4 UI 消费）。
+class PhotoSyncManualOutcome {
+  /// 创建。
+  const PhotoSyncManualOutcome({
+    this.result,
+    this.needsWifiConfirmation = false,
+  });
+
+  /// 同步结果（未执行/跳过为 null）。
+  final PhotoSyncResult? result;
+
+  /// 是否在移动网络下等待用户确认。
+  final bool needsWifiConfirmation;
 }

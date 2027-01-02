@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../backup_service.dart';
+import '../backup_settings.dart';
 import '../cloud/alipan.dart';
 import '../cloud/backup_password_store.dart';
 import '../cloud/backup_records.dart';
@@ -291,10 +292,7 @@ class _BackupPageState extends State<BackupPage> {
     final dir = await BackupService.backupDir();
     final list = await listBackups(dir: dir);
     final bundles = await BackupService.listRstarFiles(dir);
-    final auto = await getConfig(key: kAutoBackupKey);
-    final interval =
-        int.tryParse(await getConfig(key: kAutoBackupIntervalKey)) ?? 24;
-    final keep = int.tryParse(await getConfig(key: kAutoBackupKeepKey)) ?? 5;
+    final settings = await BackupSettingsStore.load();
     var last = int.tryParse(await getConfig(key: kBackupLastMsKey)) ?? 0;
     // 恢复旧快照会带回旧的 last_ms（甚至为空）→ 回落到最新备份的创建时间
     if (last == 0 && list.isNotEmpty) last = list.first.createdMs;
@@ -320,9 +318,9 @@ class _BackupPageState extends State<BackupPage> {
     return BackupSnapshot(
       dir: dir,
       files: list,
-      auto: auto == '1',
-      intervalHours: interval,
-      keep: keep,
+      auto: settings.autoBackup,
+      intervalHours: settings.autoBackupIntervalHours,
+      keep: settings.retentionCount,
       lastMs: last,
       lastError: lastError,
       bundles: bundles,
@@ -1058,7 +1056,14 @@ class _BackupPageState extends State<BackupPage> {
     setState(() => _busy = true);
     try {
       if (record.isCloud) {
-        await AlipanClient.delete(record.fileId);
+        if (record.isRstar) {
+          await BackupService.deleteCloudRstarFile(
+            fileId: record.fileId,
+            name: record.name,
+          );
+        } else {
+          await AlipanClient.delete(record.fileId);
+        }
       } else if (record.isRstar) {
         await BackupService.deleteRstarFile(record.path);
       } else {
@@ -1129,7 +1134,10 @@ class _BackupPageState extends State<BackupPage> {
       child: ListView(
         shrinkWrap: true,
         children: <Widget>[
-          for (final n in <int>[3, 5, 10])
+          for (final n in <int>{
+            if (!kBackupRetentionCountOptions.contains(snap.keep)) snap.keep,
+            ...kBackupRetentionCountOptions,
+          })
             GroupedListTile(
               icon: Icons.inventory_2_outlined,
               title: '$n',

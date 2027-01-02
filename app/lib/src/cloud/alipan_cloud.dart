@@ -7,7 +7,8 @@
 //   R星记账备份/                旧根目录（只读兼容；`AlipanClient.ensureFolder`）
 //   R星记账备份/v5/             新版 `.rstar` 上传目录（与旧版 App 隔离）
 //   R星记账备份/photos/         照片与 manifest
-//   R星记账备份/meta/           `<base>.meta.json`（不进备份列表）
+//   R星记账备份/v5/meta/        v5 `<base>.meta.json` / `.lock` / `min-app-version.json`
+//   R星记账备份/meta/           旧 `.db` meta（只读兼容，不进备份列表）
 //
 // 同名策略：照片/manifest 一律 `check_name_mode: 'refuse'`，撞名映射为
 // `CloudNameConflict`，由同步引擎决定「删旧→重传」或「manifest 版本+1」；
@@ -65,6 +66,7 @@ class AlipanCloud implements BackupRemoteBackend {
   String? _rootFolderId;
   String? _photosFolderId;
   String? _metaFolderId;
+  String? _v5MetaFolderId;
 
   @override
   BackupRemoteBackendKind get backendKind => BackupRemoteBackendKind.alipan;
@@ -114,6 +116,115 @@ class AlipanCloud implements BackupRemoteBackend {
         throw CloudNameConflict(name);
       }
       throw _mapError(e, '上传备份失败：$name');
+    }
+  }
+
+  @override
+  Future<String> ensureV5MetaFolder() async {
+    final cached = _v5MetaFolderId;
+    if (cached != null) return cached;
+    await _guardCloudNetwork();
+    try {
+      final folder = await AlipanClient.ensureV5MetaFolder(
+        transport: _transport,
+        token: _tokenValue,
+        drive: _driveValue,
+      );
+      return _v5MetaFolderId = folder;
+    } catch (e) {
+      throw _mapError(e, '准备云端 v5/meta 目录失败');
+    }
+  }
+
+  @override
+  Future<CloudFile> writeV5MetaText({
+    required String name,
+    required String content,
+  }) async {
+    await _guardCloudNetwork();
+    try {
+      final uploaded = await AlipanClient.writeV5MetaText(
+        name: name,
+        content: content,
+        transport: _transport,
+        token: _tokenValue,
+        drive: _driveValue,
+      );
+      return CloudFile(
+        fileId: uploaded.fileId,
+        name: uploaded.name,
+        size: uploaded.size,
+        createdAt: uploaded.createdAt,
+      );
+    } catch (e) {
+      throw _mapError(e, '写入云端 v5/meta 失败：$name');
+    }
+  }
+
+  @override
+  Future<String?> readV5MetaText(String name) async {
+    await _guardCloudNetwork();
+    // 只读路径不创建 v5/meta 目录：目录不存在直接返回 null。
+    final List<CloudFile> files;
+    try {
+      files = await listV5MetaFiles();
+    } on CloudNotFound {
+      return null;
+    }
+    for (final file in files) {
+      if (file.name != name) continue;
+      final dir = await Directory.systemTemp.createTemp('rstar-meta-read-');
+      final tmp = File('${dir.path}/payload');
+      try {
+        await download(file, tmp.path);
+        return await tmp.readAsString();
+      } finally {
+        try {
+          await dir.delete(recursive: true);
+        } catch (_) {
+          // 临时目录清理失败不影响读取结果。
+        }
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<List<CloudFile>> listV5MetaFiles() async {
+    await _guardCloudNetwork();
+    try {
+      final files = await AlipanClient.listV5MetaFiles(
+        transport: _transport,
+        token: _tokenValue,
+        drive: _driveValue,
+      );
+      return <CloudFile>[
+        for (final file in files)
+          CloudFile(
+            fileId: file.fileId,
+            name: file.name,
+            size: file.size,
+            createdAt: file.createdAt,
+          ),
+      ];
+    } catch (e) {
+      throw _mapError(e, '列出云端 v5/meta 失败');
+    }
+  }
+
+  @override
+  Future<void> deleteV5MetaFile(String name) async {
+    await _guardCloudNetwork();
+    try {
+      await AlipanClient.deleteV5MetaFile(
+        name,
+        transport: _transport,
+        token: _tokenValue,
+        drive: _driveValue,
+      );
+    } catch (e) {
+      if (e is AlipanException && AlipanClient.isNotFound(e)) return;
+      throw _mapError(e, '删除云端 v5/meta 失败：$name');
     }
   }
 

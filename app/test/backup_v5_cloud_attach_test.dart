@@ -1053,7 +1053,10 @@ void main() {
       expect(api.estimateModes, <RstarBackupPhotosMode>[
         RstarBackupPhotosMode.externalSync,
       ]);
-      expect(transport.created, hasLength(1));
+      expect(
+        transport.created.where((n) => n.endsWith('.rstar')),
+        hasLength(1),
+      );
     });
 
     testWidgets('开启自动上传：无口令无 ack 弹一次性确认；取消不写 auto；确认写 ack+auto', (
@@ -1086,7 +1089,7 @@ void main() {
         tester,
         () => find.text(zh.cloudPlainUploadRiskTitle).evaluate().isEmpty,
       );
-      expect(api.configs[kAlipanAuto], isNull);
+      expect(api.configs[kAutoBackupKey], isNull);
       expect(api.configs[kCloudPlainUploadAckKey], isNull);
 
       await tester.tap(find.byKey(const Key('cloud-auto-upload')));
@@ -1095,9 +1098,9 @@ void main() {
         () => find.text(zh.cloudPlainUploadRiskTitle).evaluate().isNotEmpty,
       );
       await tester.tap(find.text(zh.cloudPlainUploadRiskConfirm));
-      await _drive(tester, () => api.configs[kAlipanAuto] == '1');
+      await _drive(tester, () => api.configs[kAutoBackupKey] == '1');
       expect(api.configs[kCloudPlainUploadAckKey], '1');
-      expect(api.configs[kAlipanAuto], '1');
+      expect(api.configs[kAutoBackupKey], '1');
     });
 
     testWidgets('口令状态读取失败：直接提示不可用，不弹明文确认也不上传', (tester) async {
@@ -1158,7 +1161,10 @@ void main() {
       api.configs.remove(kAlipanLastErrorKey);
       await BackupService.maybeCloudUpload(instant: true);
       expect(api.rstarCalls.single.password, isNull);
-      expect(transport.created, hasLength(1));
+      expect(
+        transport.created.where((n) => n.endsWith('.rstar')),
+        hasLength(1),
+      );
 
       // 口令子系统异常：跳过并写不可用提示，不降明文。
       api.rstarCalls.clear();

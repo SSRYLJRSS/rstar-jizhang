@@ -3847,6 +3847,24 @@ abstract class RstarStrings {
   /// 云盘：网络不可用（自动上传暂时失败）。
   String get cloudOffline;
 
+  /// 仅 Wi-Fi 门控：当前在移动网络下，手动同步需要用户确认。
+  String get backupWifiConfirmationRequired;
+
+  /// 仅 Wi-Fi 门控：确认弹窗标题。
+  String get backupWifiConfirmTitle;
+
+  /// 仅 Wi-Fi 门控：确认弹窗正文。
+  String get backupWifiConfirmBody;
+
+  /// 仅 Wi-Fi 门控：确认使用流量继续。
+  String get backupWifiConfirmContinue;
+
+  /// 快速同步：云端出现新版本，需要用户二选一。
+  String get backupQuickSyncConflictTitle;
+
+  /// 快速同步：云端出现新版本说明。
+  String get backupQuickSyncConflictBody;
+
   /// 备份密码不可用（Keystore 失效/密文缺失）：自动备份暂停，不降级明文。
   String get backupPasswordUnavailable;
 
@@ -10422,7 +10440,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get cloudAccountTitle => '云盘账号';
   @override
-  String cloudDeleteConfirmBody(String name) => '云端备份「$name」将被删除，且无法恢复。';
+  String cloudDeleteConfirmBody(String name) => '云端备份「$name」将被删除，本应用无法撤回。';
   @override
   String get cloudOpenAuthFailed => '无法打开授权页';
   @override
@@ -10435,6 +10453,18 @@ class RstarStringsZh extends RstarStrings {
   String get alipanReconnect => '重新登录';
   @override
   String get cloudOffline => '网络不可用';
+  @override
+  String get backupWifiConfirmationRequired => '当前在移动网络下，继续同步需要确认';
+  @override
+  String get backupWifiConfirmTitle => '使用手机流量继续？';
+  @override
+  String get backupWifiConfirmBody => '当前不在 Wi-Fi 下。继续将使用手机流量上传或同步备份。';
+  @override
+  String get backupWifiConfirmContinue => '继续使用流量';
+  @override
+  String get backupQuickSyncConflictTitle => '云端有新的备份';
+  @override
+  String get backupQuickSyncConflictBody => '云端备份与本机上次同步版本不同，请选择恢复云端或保留本机覆盖。';
   @override
   String get backupPasswordUnavailable => '备份密码不可用，请重新设置';
   @override
@@ -16631,7 +16661,7 @@ class RstarStringsEn extends RstarStrings {
   String get cloudAccountTitle => 'Drive account';
   @override
   String cloudDeleteConfirmBody(String name) =>
-      'The cloud backup "$name" will be deleted and cannot be undone.';
+      'The cloud backup "$name" will be deleted. This app cannot undo this deletion.';
   @override
   String get cloudOpenAuthFailed => 'Unable to open the authorization page';
   @override
@@ -16645,6 +16675,21 @@ class RstarStringsEn extends RstarStrings {
   String get alipanReconnect => 'Sign in again';
   @override
   String get cloudOffline => 'Network unavailable';
+  @override
+  String get backupWifiConfirmationRequired =>
+      'You are on mobile data; confirmation is required to continue';
+  @override
+  String get backupWifiConfirmTitle => 'Continue using mobile data?';
+  @override
+  String get backupWifiConfirmBody =>
+      'You are not on Wi-Fi. Continuing uses mobile data to upload or sync backups.';
+  @override
+  String get backupWifiConfirmContinue => 'Continue with mobile data';
+  @override
+  String get backupQuickSyncConflictTitle => 'A newer cloud backup exists';
+  @override
+  String get backupQuickSyncConflictBody =>
+      'The cloud backup differs from the last synced version. Restore from cloud or keep and overwrite with this device.';
   @override
   String get backupPasswordUnavailable =>
       'Backup password unavailable. Please set it again.';

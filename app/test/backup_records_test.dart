@@ -39,6 +39,26 @@ void main() {
       expect(parseBackupNameMs('rstar-20260102-030405.db'), isNotNull);
     });
 
+    test('B3b 规范名优先：设备名含时间样式时取 install4 之后的真实时间戳', () {
+      // 设备名本身形如 `20260102-030405`，旧“取首个时间戳”会误取前者。
+      final ms = parseBackupNameMs(
+        'rstar-20260102-030405-a1b2-20260808-091011-auto.rstar',
+      );
+      expect(ms, DateTime.utc(2026, 8, 8, 9, 10, 11).millisecondsSinceEpoch);
+      // 同秒冲突后缀不改变时间戳。
+      expect(
+        parseBackupNameMs(
+          'rstar-Pixel-8-Pro-a1b2-20260808-091011-auto-2.rstar',
+        ),
+        DateTime.utc(2026, 8, 8, 9, 10, 11).millisecondsSinceEpoch,
+      );
+      // 旧命名仍回退首个合法时间戳。
+      expect(
+        parseBackupNameMs('rstar-backup-20260102-030405.rstar'),
+        DateTime.utc(2026, 1, 2, 3, 4, 5).millisecondsSinceEpoch,
+      );
+    });
+
     test('云端 created_at 支持 RFC3339 与空格分隔', () {
       expect(
         parseCloudCreatedMs('2026-01-02T03:04:05Z'),

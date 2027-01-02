@@ -6,6 +6,7 @@
 library;
 
 import '../backup_service.dart';
+import '../backup_settings.dart';
 import '../rust/api.dart';
 import 'alipan.dart';
 
@@ -93,6 +94,10 @@ class BackupRecord {
 
 /// 解析文件名里的 `YYYYMMDD-HHmmss`（按 UTC），无/非法返回 null。
 int? parseBackupNameMs(String name) {
+  // 先按 B3b 规范名解析，避免设备名/install 段里恰好出现日期样式时
+  // 被首个正则匹配误当时间戳；旧 `rstar-...` 名再走通用回退。
+  final modern = parseBackupFileNameMs(name);
+  if (modern != null) return modern;
   final match = RegExp(r'(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})')
       .firstMatch(name);
   if (match == null) return null;

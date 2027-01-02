@@ -17,10 +17,32 @@
 
 use rusqlite::Connection;
 
+use rstar_storage::repo::ConfigRepo;
 use rstar_storage::StorageError;
 
 use crate::api::BridgeError;
 use crate::fx;
+
+/// 快速同步使用的写库递增序号键（Excluded 前缀 `backup_db_`，不入备份设置）。
+pub(crate) const BACKUP_DB_DIRTY_SEQ_KEY: &str = "backup_db_dirty_seq";
+
+/// 在连接/事务内把写库序号 +1；损坏值按 0 重置，避免阻塞正常账本写入。
+fn bump_backup_db_dirty_seq_on(conn: &Connection) -> Result<(), StorageError> {
+    let repo = ConfigRepo::new(conn);
+    let current = repo
+        .get(BACKUP_DB_DIRTY_SEQ_KEY)?
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    repo.set_i64(BACKUP_DB_DIRTY_SEQ_KEY, current.saturating_add(1))
+}
+
+/// 自持事务入口在提交后补记序号：写入已成功，序号落盘失败只记录诊断，不反报
+/// 用户账本写入失败。
+fn bump_backup_db_dirty_seq_best_effort(conn: &Connection) {
+    if let Err(error) = bump_backup_db_dirty_seq_on(conn) {
+        eprintln!("[rstar] backup_db_dirty_seq bump failed: {error}");
+    }
+}
 
 /// 在连接级开启或复用事务：连接处于自动提交时开单事务，成功后提交；失败时事务
 /// 守卫析构回滚。连接已有未提交事务时直接复用，不嵌套 `BEGIN`。
@@ -35,7 +57,12 @@ pub(crate) fn with_autocommit_tx_on<T>(
         return f(conn);
     }
     let tx = conn.unchecked_transaction()?;
+    let before_changes = conn.total_changes();
     let out = f(&tx)?;
+    // 仅实际发生行变更时递增快速同步序号；同事务提交，回滚/纯读不推进。
+    if conn.total_changes() > before_changes {
+        bump_backup_db_dirty_seq_on(&tx)?;
+    }
     tx.commit()?;
     Ok(out)
 }
@@ -114,7 +141,12 @@ pub(crate) fn with_checked_gate_on<T>(
     f: impl FnOnce(&Connection) -> Result<T, StorageError>,
 ) -> Result<T, StorageError> {
     gate(conn)?;
-    f(conn)
+    let before_changes = conn.total_changes();
+    let out = f(conn)?;
+    if conn.total_changes() > before_changes {
+        bump_backup_db_dirty_seq_best_effort(conn);
+    }
+    Ok(out)
 }
 
 /// 写门 + 由存储引擎自持事务的连接级入口。
@@ -127,7 +159,12 @@ pub(crate) fn with_writable_book_gate_on<T>(
     f: impl FnOnce(&Connection) -> Result<T, StorageError>,
 ) -> Result<T, StorageError> {
     fx::ensure_book_writable(conn, book_id)?;
-    f(conn)
+    let before_changes = conn.total_changes();
+    let out = f(conn)?;
+    if conn.total_changes() > before_changes {
+        bump_backup_db_dirty_seq_best_effort(conn);
+    }
+    Ok(out)
 }
 
 /// 解析所属账本后走写门（存储引擎自持事务版本）。

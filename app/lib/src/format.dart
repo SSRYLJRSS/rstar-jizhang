@@ -5,6 +5,8 @@
 library;
 
 import 'cloud/alipan.dart' show AlipanException, kAlipanKeystoreUnavailable;
+import 'backup_network_policy.dart'
+    show WifiConfirmationRequiredException, kWifiConfirmationRequiredCode;
 import 'cloud/webdav_credentials.dart'
     show
         WebDavException,
@@ -74,6 +76,10 @@ String diagErrorSummary(Object e, {int maxChars = 500}) {
 /// [fallback] 用于调用点已有更具体语境（如「保存失败」「加载失败」）时替代通用文案。
 String userError(Object e, RstarStrings s, {String? fallback}) {
   final message = e is BridgeError ? e.message : '$e';
+  if (e is WifiConfirmationRequiredException ||
+      message.contains(kWifiConfirmationRequiredCode)) {
+    return s.backupWifiConfirmationRequired;
+  }
   // 备份/恢复写盘前的空间预检失败：稳定标记优先于关键词兜底。
   if (e is InsufficientStorageException ||
       message.contains(kStorageSpaceErrorMarker)) {

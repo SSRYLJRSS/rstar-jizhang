@@ -15,6 +15,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../backup_service.dart';
+import '../backup_network_policy.dart';
+import '../backup_settings.dart';
 import '../cloud/alipan.dart';
 import '../cloud/backup_password_store.dart';
 import '../cloud/backup_records.dart';
@@ -267,12 +269,12 @@ class _CloudPageState extends State<CloudPage> {
     await PlatformChannel.takePendingAuthCode();
     final connected = await AlipanClient.connected();
     final needsReauth = await AlipanClient.needsReauth();
-    final auto = await getConfig(key: kAlipanAuto);
-    final keep = int.tryParse(await getConfig(key: kAlipanKeep)) ?? 5;
-    final uploadMode =
-        await getConfig(key: kAlipanUploadModeKey) == kAlipanUploadDaily
-        ? kAlipanUploadDaily
-        : kAlipanUploadInstant;
+    final settings = await BackupSettingsStore.load();
+    final auto = settings.autoBackup;
+    final keep = settings.retentionCount;
+    final uploadMode = settings.quickSync
+        ? kAlipanUploadInstant
+        : kAlipanUploadDaily;
     final lastError = await getConfig(key: kAlipanLastErrorKey);
     final lastUploadMs =
         int.tryParse(await getConfig(key: kAlipanLastUploadMsKey)) ?? 0;
@@ -298,7 +300,7 @@ class _CloudPageState extends State<CloudPage> {
       connected: connected,
       configured: await AlipanClient.configured(),
       files: files,
-      auto: auto == '1',
+      auto: auto,
       keep: keep,
       uploadMode: uploadMode,
       localFiles: const <BackupFileDto>[],
@@ -443,7 +445,14 @@ class _CloudPageState extends State<CloudPage> {
     setState(() => _busy = true);
     try {
       if (!await _ensurePlainUploadAck(s) || !mounted) return;
-      await BackupService.uploadLatest();
+      try {
+        await BackupService.uploadLatest();
+      } on WifiConfirmationRequiredException {
+        if (!mounted) return;
+        final confirmed = await _confirmCellularUpload(s);
+        if (!confirmed || !mounted) return;
+        await BackupService.uploadLatest(allowCellular: true);
+      }
       await _reload();
       _toast(s.backupDone);
     } catch (e) {
@@ -453,6 +462,28 @@ class _CloudPageState extends State<CloudPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<bool> _confirmCellularUpload(RstarStrings s) async {
+    if (!mounted) return false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.backupWifiConfirmTitle),
+        content: Text(s.backupWifiConfirmBody),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop<bool>(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop<bool>(true),
+            child: Text(s.backupWifiConfirmContinue),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
   }
 
   /// 无已存口令时要求一次性明文风险确认并持久化 ack；口令读取失败不降明文。
@@ -508,7 +539,7 @@ class _CloudPageState extends State<CloudPage> {
     if (!mounted) return;
     setState(() => _snap = snap.copyWith(auto: value));
     try {
-      await setConfig(key: kAlipanAuto, value: value ? '1' : '0');
+      await setConfig(key: kAutoBackupKey, value: value ? '1' : '0');
     } catch (e) {
       if (!mounted) return;
       setState(() => _snap = snap);
@@ -563,7 +594,10 @@ class _CloudPageState extends State<CloudPage> {
       child: ListView(
         shrinkWrap: true,
         children: <Widget>[
-          for (final n in <int>[3, 5, 10])
+          for (final n in <int>{
+            if (!kBackupRetentionCountOptions.contains(snap.keep)) snap.keep,
+            ...kBackupRetentionCountOptions,
+          })
             GroupedListTile(
               icon: Icons.inventory_2_outlined,
               title: '$n',
@@ -577,7 +611,7 @@ class _CloudPageState extends State<CloudPage> {
     );
     if (picked == null) return;
     try {
-      await setConfig(key: kAlipanKeep, value: '$picked');
+      await setConfig(key: kAutoBackupKeepKey, value: '$picked');
       await _reload();
     } catch (e) {
       _toast(userError(e, s, fallback: s.settingsSaveFailed));
@@ -615,7 +649,10 @@ class _CloudPageState extends State<CloudPage> {
     );
     if (picked == null) return;
     try {
-      await setConfig(key: kAlipanUploadModeKey, value: picked);
+      await setConfig(
+        key: kBackupQuickSyncKey,
+        value: picked == kAlipanUploadInstant ? '1' : '0',
+      );
       await _reload();
     } catch (e) {
       _toast(userError(e, s, fallback: s.settingsSaveFailed));
@@ -664,7 +701,11 @@ class _CloudPageState extends State<CloudPage> {
     try {
       await _photoSync.setEnabled(enabled);
       if (enabled) {
-        unawaited(_photoSync.syncNow(confirmDeletes: _confirmPhotoDelete));
+        unawaited(
+          _photoSync
+              .syncNow(confirmDeletes: _confirmPhotoDelete)
+              .catchError((Object _) => null),
+        );
       }
     } catch (e) {
       _toast(userError(e, s, fallback: s.settingsSaveFailed));
@@ -677,9 +718,23 @@ class _CloudPageState extends State<CloudPage> {
       _toast(s.alipanErrorNetworkDisabled);
       return;
     }
-    final result = await _photoSync.syncNow(
-      confirmDeletes: _confirmPhotoDelete,
-    );
+    PhotoSyncResult? result;
+    final controller = _photoSync;
+    if (controller is PhotoSyncService) {
+      var outcome = await controller.syncNowWithNetwork(
+        confirmDeletes: _confirmPhotoDelete,
+      );
+      if (outcome.needsWifiConfirmation) {
+        if (!mounted || !await _confirmCellularUpload(s)) return;
+        outcome = await controller.syncNowWithNetwork(
+          confirmDeletes: _confirmPhotoDelete,
+          allowCellular: true,
+        );
+      }
+      result = outcome.result;
+    } else {
+      result = await controller.syncNow(confirmDeletes: _confirmPhotoDelete);
+    }
     if (!mounted) return;
     if (result != null) {
       _toast(s.photoSyncDone);

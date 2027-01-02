@@ -19,7 +19,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../backup_service.dart';
+import '../cloud/backup_coordinator.dart';
 import '../cloud/photo_sync_service.dart';
 import '../currency.dart';
 import '../cycle_runner.dart';
@@ -460,11 +460,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     await _chartsKey.currentState?.reload(invalidate: true);
   }
 
-  /// 自动备份检查（WP-23b）：到期则后台静默备份，成功后刷新外壳红点。
+  /// 自动备份/快速同步检查（B3b）：统一调度器按间隔与防抖执行，成功后刷新外壳。
   Future<void> _autoBackupTick() async {
     try {
-      final ok = await BackupService.maybeAutoBackup();
-      if (ok && mounted) await _loadShellState();
+      final run = await BackupCoordinator.instance.onStartupOrResume();
+      if (run.anySucceeded && mounted) await _loadShellState();
     } catch (_) {
       // 静默：失败原因留在备份页
     }

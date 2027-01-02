@@ -382,15 +382,41 @@ void main() {
         kBackupLastMsKey: '1000',
         kBackupLastErrorKey: '',
       });
-    for (var i = 1; i <= 4; i++) {
-      File('${backupDir.path}/rstar-old-$i.rstar')
-        ..writeAsBytesSync(<int>[i])
-        ..setLastModifiedSync(DateTime.utc(2025, 1, i));
+    void seedAutoPool() {
+      for (var i = 1; i <= 12; i++) {
+        final day = i.toString().padLeft(2, '0');
+        File('${backupDir.path}/rstar-phone-a1b2-202601$day-000000-auto.rstar')
+            .writeAsBytesSync(<int>[i]);
+      }
+      File('${backupDir.path}/rstar-backup-20250101-000000.rstar')
+          .writeAsBytesSync(<int>[99]);
     }
+
+    List<String> autoNames() => backupDir
+        .listSync()
+        .whereType<File>()
+        .map((f) => f.uri.pathSegments.last)
+        .where((name) => parseRstarBackupName(name)?.auto ?? false)
+        .toList();
+
+    seedAutoPool();
     expect((await BackupSettingsStore.load()).retentionCount, 3);
     await BackupService.createRstarNow();
     final afterLocal = backupDir.listSync().whereType<File>().toList();
-    expect(afterLocal, hasLength(3));
+    // 自动池只留 3 份（不是回落 10）；存量旧名文件受保护不参与计数。
+    expect(autoNames(), hasLength(3));
+    expect(
+      autoNames(),
+      contains('rstar-phone-a1b2-20260112-000000-auto.rstar'),
+    );
+    expect(
+      autoNames(),
+      isNot(contains('rstar-phone-a1b2-20260101-000000-auto.rstar')),
+    );
+    expect(
+      afterLocal.map((f) => f.uri.pathSegments.last),
+      contains('rstar-backup-20250101-000000.rstar'),
+    );
 
     // 迁移后：仅旧云盘键 alipan_keep='3'，首次迁移后同样按 3 份保留清理。
     for (final file in afterLocal) {
@@ -410,14 +436,14 @@ void main() {
     expect(api.configs[kAutoBackupKeepKey], '3');
     expect(api.configs[kLegacyAlipanKeepKey], '3');
     expect((await BackupSettingsStore.load()).retentionCount, 3);
-    for (var i = 1; i <= 4; i++) {
-      File('${backupDir.path}/rstar-new-$i.rstar')
-        ..writeAsBytesSync(<int>[i])
-        ..setLastModifiedSync(DateTime.utc(2025, 2, i));
-    }
+    seedAutoPool();
     await BackupService.createRstarNow();
     final afterMigration = backupDir.listSync().whereType<File>().toList();
-    expect(afterMigration, hasLength(3));
+    expect(autoNames(), hasLength(3));
+    expect(
+      afterMigration.map((f) => f.uri.pathSegments.last),
+      contains('rstar-backup-20250101-000000.rstar'),
+    );
   });
 
   test('createRstarNow appVersion 读取失败回退 unknown', () async {

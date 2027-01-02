@@ -22,6 +22,8 @@ import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import '../network_gate.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
+import '../backup_settings.dart';
+import 'retention_engine.dart';
 import 'sha256.dart' as shared_sha256;
 import 'secure_secret_store.dart';
 
@@ -82,6 +84,9 @@ const String kAlipanV5FolderName = 'v5';
 
 /// `v5/` 目录的云端绝对路径。
 const String kAlipanV5FolderPath = '/$kAlipanFolderName/$kAlipanV5FolderName';
+
+/// `v5/meta/` 目录的云端绝对路径（meta/lock/min-app-version 专用）。
+const String kAlipanV5MetaFolderPath = '$kAlipanV5FolderPath/meta';
 
 /// 内置应用凭据（开放平台应用，构建时注入）。
 ///
@@ -1645,6 +1650,147 @@ class AlipanClient {
     return mergeFiles(all);
   }
 
+  /// 只读解析 `v5/meta/` 目录 id；目录不存在返回 null。
+  static Future<String?> findV5MetaFolder({
+    AlipanTransport? transport,
+    String? token,
+    String? drive,
+  }) async {
+    final t = token ?? await _token();
+    final d = drive ?? await driveId(transport: transport);
+    final got = await getByPath(
+      kAlipanV5MetaFolderPath,
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+    if (got == null || !got.isFolder) return null;
+    return got.fileId;
+  }
+
+  /// 确保 `v5/meta/` 存在并返回目录 id（仅上传/meta 写入调用）。
+  static Future<String> ensureV5MetaFolder({
+    AlipanTransport? transport,
+    String? token,
+    String? drive,
+  }) async {
+    final t = token ?? await _token();
+    final d = drive ?? await driveId(transport: transport);
+    final existing = await findV5MetaFolder(
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+    if (existing != null) return existing;
+    final v5 = await ensureV5Folder(transport: transport, token: t, drive: d);
+    return ensureSubfolder(
+      parentId: v5,
+      name: 'meta',
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+  }
+
+  /// 列出 `v5/meta/` 下的文件（目录不存在返回空列表）。
+  static Future<List<AlipanFile>> listV5MetaFiles({
+    AlipanTransport? transport,
+    String? token,
+    String? drive,
+  }) async {
+    final t = token ?? await _token();
+    final d = drive ?? await driveId(transport: transport);
+    final folder = await findV5MetaFolder(
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+    if (folder == null) return const <AlipanFile>[];
+    final all = await listFolderWith(
+      transport ?? debugTransport ?? defaultTransport,
+      token: t,
+      drive: d,
+      folder: folder,
+    );
+    return mergeFiles(all);
+  }
+
+  /// 写入 `v5/meta/<name>`（已存在则先删除再以 `refuse` 上传，避免覆盖竞态）。
+  static Future<AlipanFile> writeV5MetaText({
+    required String name,
+    required String content,
+    AlipanTransport? transport,
+    String? token,
+    String? drive,
+  }) async {
+    final t = token ?? await _token();
+    final d = drive ?? await driveId(transport: transport);
+    final folder = await ensureV5MetaFolder(
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+    final existing = await listFolderById(
+      folder,
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+    for (final item in existing) {
+      if (item.name == name) {
+        await delete(item.fileId, transport: transport, token: t, drive: d);
+      }
+    }
+    final dir = await Directory.systemTemp.createTemp('rstar-v5-meta-');
+    final tmp = File('${dir.path}/payload');
+    try {
+      await tmp.writeAsBytes(utf8.encode(content), flush: true);
+      return await uploadToFolder(
+        folderId: folder,
+        file: tmp,
+        fileName: name,
+        checkNameMode: 'refuse',
+        transport: transport,
+        token: t,
+        drive: d,
+      );
+    } finally {
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {
+        // 临时目录清理失败不影响 meta 结果。
+      }
+    }
+  }
+
+  /// 删除 `v5/meta/<name>`；不存在按成功处理。
+  static Future<void> deleteV5MetaFile(
+    String name, {
+    AlipanTransport? transport,
+    String? token,
+    String? drive,
+  }) async {
+    final t = token ?? await _token();
+    final d = drive ?? await driveId(transport: transport);
+    final folder = await findV5MetaFolder(
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+    if (folder == null) return;
+    final items = await listFolderById(
+      folder,
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+    for (final item in items) {
+      if (item.name == name) {
+        await delete(item.fileId, transport: transport, token: t, drive: d);
+      }
+    }
+  }
+
   /// 旧根目录 + `v5/` 合并备份列表（只读展示/恢复候选用，不参与 `prune`）。
   ///
   /// 只保留 `.db` / `.rstar`，避免无关文件被页面当成最新备份。
@@ -1890,41 +2036,18 @@ class AlipanClient {
     );
   }
 
-  /// 按保留份数清理云端旧备份：`.db` 快照与 `.rstar` 包**分池**，各保留 [keep]。
+  /// 按保留份数清理 `v5/` 自动池（兼容旧入口）。
   ///
-  /// - 删除 `.db` 时成对删 `meta/<base>.meta.json`（存在才删，缺失忽略）；
-  /// - 分池避免即时上传的快照把手工/加密包挤出保留池。
+  /// 旧根目录 `.db`/`.rstar` 与手动、锁定、存量文件永不自动删除；需要按天数
+  /// 或统一设置时调用 `RetentionEngine.sweep`。
   static Future<void> prune(int keep) async {
     if (keep <= 0) return;
-    final fresh = await listFiles();
-    final snapshots = fresh
-        .where((f) => f.name.toLowerCase().endsWith('.db'))
-        .toList(growable: false);
-    final bundles = fresh
-        .where((f) => f.name.toLowerCase().endsWith('.rstar'))
-        .toList(growable: false);
-    for (final file in snapshots.skip(keep)) {
-      await delete(file.fileId);
-      await _deleteMetaFor(file.name);
-    }
-    for (final file in bundles.skip(keep)) {
-      await delete(file.fileId);
-    }
-  }
-
-  /// 删除 `meta/<base>.meta.json`（不存在/失败都忽略）。
-  static Future<void> _deleteMetaFor(String ledgerName) async {
-    final lower = ledgerName.toLowerCase();
-    if (!lower.endsWith('.db')) return;
-    final base = ledgerName.substring(0, ledgerName.length - 3);
-    try {
-      final meta = await getByPath('/$kAlipanFolderName/meta/$base.meta.json');
-      if (meta != null && !meta.isFolder) {
-        await delete(meta.fileId);
-      }
-    } catch (_) {
-      // meta 不是恢复前置条件：删不到不影响快照清理。
-    }
+    await RetentionEngine.sweepWithPolicy(
+      target: const AlipanRetentionTarget(),
+      mode: BackupRetentionMode.count,
+      count: keep,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
   }
 
   // ---- HTTP ----

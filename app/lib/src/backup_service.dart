@@ -12,6 +12,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
@@ -19,11 +20,17 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'package:path_provider/path_provider.dart';
 
+import 'backup_network_policy.dart';
 import 'backup_settings.dart';
 import 'cloud/alipan.dart';
 import 'cloud/backup_password_store.dart';
+import 'cloud/backup_quick_sync.dart';
 import 'cloud/cloud_restore_temp.dart';
 import 'cloud/recovery_coordinator.dart';
+import 'cloud/retention_engine.dart';
+import 'cloud/sha256.dart' as shared_sha256;
+import 'cloud/webdav_backend.dart';
+import 'cloud/webdav_credentials.dart';
 import 'db.dart';
 import 'format.dart';
 import 'l10n.dart';
@@ -34,6 +41,8 @@ import 'rust/api.dart';
 
 export 'backup_settings.dart'
     show kAutoBackupKey, kAutoBackupIntervalKey, kAutoBackupKeepKey;
+export 'cloud/backup_quick_sync.dart'
+    show kBackupLastAttemptMsKey, kBackupLastSyncedIdKey, kBackupDbDirtySeqKey;
 
 /// 上次备份时间（毫秒）。
 const String kBackupLastMsKey = 'backup_last_ms';
@@ -94,6 +103,37 @@ class CloudUploadOutcome {
 
   /// 最终上传的 `.rstar` 包名（同名冲突追加 `-N` 后的名字）。
   final String rstarName;
+}
+
+/// 自动云上传尝试的结果（供统一调度聚合，不改变旧调用面的静默语义）。
+class CloudAutoOutcome {
+  /// 创建。
+  const CloudAutoOutcome({
+    this.attempted = false,
+    this.succeeded = false,
+    this.skipped = true,
+    this.needsWifiConfirmation = false,
+    this.networkDisabled = false,
+    this.error = '',
+  });
+
+  /// 是否真正发起过上传尝试。
+  final bool attempted;
+
+  /// 上传是否成功。
+  final bool succeeded;
+
+  /// 是否跳过（开关关闭/退避/未连接/等待口令等）。
+  final bool skipped;
+
+  /// 是否因 Wi-Fi 门控等待确认（自动路径一般为跳过）。
+  final bool needsWifiConfirmation;
+
+  /// 是否因联网总开关关闭跳过。
+  final bool networkDisabled;
+
+  /// 已写入配置的可读错误（空 = 无错误）。
+  final String error;
 }
 
 /// 备份编排服务。
@@ -209,9 +249,24 @@ class BackupService {
     );
     await setConfig(key: kBackupLastMsKey, value: '$now');
     await setConfig(key: kBackupLastErrorKey, value: '');
-    final keep = (await BackupSettingsStore.load()).retentionCount;
-    await _pruneRstar(keep);
+    await _sweepLocalRetention(dir: dir, nowMs: now);
     return named;
+  }
+
+  static Future<void> _sweepLocalRetention({
+    required String dir,
+    required int nowMs,
+  }) async {
+    try {
+      final settings = await BackupSettingsStore.load();
+      await RetentionEngine.sweep(
+        target: LocalRetentionTarget(dir),
+        settings: settings,
+        nowMs: nowMs,
+      );
+    } catch (_) {
+      // 清理失败不影响备份本身；下次备份再试。
+    }
   }
 
   /// 测试用：覆盖真实版本读取（默认走 `PlatformChannel.appVersion`）。
@@ -318,6 +373,49 @@ class BackupService {
   static Future<void> deleteRstarFile(String path) async {
     final f = File(path);
     if (await f.exists()) await f.delete();
+    await _deleteLocalSidecars(path);
+  }
+
+  static Future<void> _deleteLocalSidecars(String path) async {
+    final name = path.split(Platform.pathSeparator).last;
+    final lower = name.toLowerCase();
+    String? base;
+    if (lower.endsWith('.rstar')) {
+      base = name.substring(0, name.length - 6);
+    } else if (lower.endsWith('.db')) {
+      base = name.substring(0, name.length - 3);
+    }
+    if (base == null) return;
+    final metaDir =
+        '${File(path).parent.path}${Platform.pathSeparator}'
+        '$kRetentionMetaFolderName';
+    for (final suffix in const <String>['.lock', '.meta.json']) {
+      try {
+        final sidecar = File('$metaDir${Platform.pathSeparator}$base$suffix');
+        if (await sidecar.exists()) await sidecar.delete();
+      } catch (_) {
+        // sidecar 清理失败不影响主文件删除结果。
+      }
+    }
+  }
+
+  /// 删除云端 `.rstar` 并同步清理 `v5/meta` 下的 lock/meta sidecar。
+  static Future<void> deleteCloudRstarFile({
+    required String fileId,
+    required String name,
+  }) async {
+    await AlipanClient.delete(fileId);
+    var base = name;
+    if (name.toLowerCase().endsWith('.rstar')) {
+      base = name.substring(0, name.length - 6);
+    }
+    for (final sidecar in <String>['$base.lock', '$base.meta.json']) {
+      try {
+        await AlipanClient.deleteV5MetaFile(sidecar);
+      } catch (_) {
+        // 与主文件删除同理：sidecar 缺失/失败不掩盖删除结果。
+      }
+    }
   }
 
   static bool _uploading = false;
@@ -347,50 +445,79 @@ class BackupService {
     }
   }
 
-  /// 自动云上传统一入口：按 `alipan_upload_mode` 决定节奏。
+  /// 自动云上传兼容入口：按统一设置（兼容旧 `alipan_upload_mode`）决定节奏。
   ///
-  /// - `instant`：每笔账后调用，成功 5 秒 / 失败 30 秒短退避；
-  /// - `daily`：App 启动/回前台调用，距上次**成功** ≥ 24h 才传，
-  ///   失败后按 `alipan_last_attempt_ms` 做 15 分钟退避；
-  /// - 两种模式共用同一上传管线（临时 `.rstar` 上传到 `v5/`）。
+  /// - `instant`：每笔账后调用（`backup_quick_sync`），成功 5 秒 / 失败 30 秒短退避；
+  /// - 非 `instant`：App 启动/回前台调用，距上次成功 ≥ 24h 才传，失败 15 分钟退避；
+  /// - 自动路径在 `backup_wifi_only` 开启时只允许非计费 Wi-Fi；跳过零状态写入。
   static Future<void> maybeCloudUpload({required bool instant}) async {
-    if (_uploading) return;
-    // 恢复期间不生成快照/不写云端。
-    if (RecoveryCoordinator.instance.inProgress) return;
     if (!await _networkAllowed()) return;
+    BackupSettings settings;
     try {
-      if (await getConfig(key: kAlipanAuto) != '1') return;
+      settings = await BackupSettingsStore.load();
+    } catch (_) {
+      return;
+    }
+    await tryAutoCloudUpload(settings: settings, instant: instant);
+  }
+
+  /// 自动云上传核心：统一 Wi-Fi 门控、口令/明文 ack、退避与错误落盘。
+  static Future<CloudAutoOutcome> tryAutoCloudUpload({
+    required BackupSettings settings,
+    required bool instant,
+  }) async {
+    if (_uploading) return const CloudAutoOutcome();
+    // 恢复期间不生成快照/不写云端。
+    if (RecoveryCoordinator.instance.inProgress) {
+      return const CloudAutoOutcome();
+    }
+    if (!await _networkAllowed()) {
+      return const CloudAutoOutcome(networkDisabled: true);
+    }
+    if (!settings.autoBackup) return const CloudAutoOutcome();
+    var wroteError = '';
+    try {
       // 在途翻转：读配置后、写任何错误/时间键前再确认一次总开关。
-      if (!await _networkAllowed()) return;
+      if (!await _networkAllowed()) {
+        return const CloudAutoOutcome(networkDisabled: true);
+      }
+      final network = await BackupNetworkPolicy.decideWithSettings(
+        settings: settings,
+        manual: false,
+      );
+      if (network != BackupNetworkDecision.allowed) {
+        return const CloudAutoOutcome();
+      }
+      // 快速同步（兼容旧 instant）才响应记账后的即时触发；统一自动间隔
+      // 由 BackupCoordinator 在启动/回前台检查。
+      if (instant && !settings.quickSync) return const CloudAutoOutcome();
       final s = _strings();
       if (await AlipanClient.needsReauth()) {
-        await _setCloudError(s.alipanNeedsReauth);
-        return;
+        wroteError = s.alipanNeedsReauth;
+        await _setCloudError(wroteError);
+        return CloudAutoOutcome(error: wroteError);
       }
       if (!await AlipanClient.connected()) {
-        await _setCloudError(s.backupCloudNotConnected);
-        return;
+        wroteError = s.backupCloudNotConnected;
+        await _setCloudError(wroteError);
+        return CloudAutoOutcome(error: wroteError);
       }
-      final mode =
-          await getConfig(key: kAlipanUploadModeKey) == kAlipanUploadDaily
-          ? kAlipanUploadDaily
-          : kAlipanUploadInstant;
-      if (instant && mode != kAlipanUploadInstant) return;
-      if (!instant && mode != kAlipanUploadDaily) return;
       // 无已存口令且未持久化一次明文确认：自动上传跳过并提示设置口令，
       // 不降级为未经确认的明文上传；密码子系统异常同样不降级。
       bool hasSavedPassword;
       try {
         hasSavedPassword = (await BackupPasswords.store.status()).has;
       } catch (_) {
-        await _setCloudError(s.backupPasswordUnavailable);
-        return;
+        wroteError = s.backupPasswordUnavailable;
+        await _setCloudError(wroteError);
+        return CloudAutoOutcome(error: wroteError);
       }
       if (!hasSavedPassword) {
         final ack = await getConfig(key: kCloudPlainUploadAckKey);
         if (ack != '1') {
-          await _setCloudError(s.cloudPlainUploadNeedsPassword);
-          return;
+          wroteError = s.cloudPlainUploadNeedsPassword;
+          await _setCloudError(wroteError);
+          return CloudAutoOutcome(error: wroteError);
         }
       }
       final now = _nowMs();
@@ -401,28 +528,42 @@ class BackupService {
       final failedSinceSuccess = lastAttempt > lastSuccess;
       if (instant) {
         final wait = failedSinceSuccess ? 30000 : 5000;
-        if (lastAttempt > 0 && now - lastAttempt < wait) return;
+        if (lastAttempt > 0 && now - lastAttempt < wait) {
+          return const CloudAutoOutcome();
+        }
       } else {
-        if (lastSuccess > 0 && now - lastSuccess < 24 * 3600 * 1000) return;
+        if (lastSuccess > 0 && now - lastSuccess < 24 * 3600 * 1000) {
+          return const CloudAutoOutcome();
+        }
         if (failedSinceSuccess &&
             lastAttempt > 0 &&
             now - lastAttempt < 900000) {
-          return;
+          return const CloudAutoOutcome();
         }
       }
       _uploading = true;
       await uploadLatest(auto: true);
+      return const CloudAutoOutcome(
+        attempted: true,
+        succeeded: true,
+        skipped: false,
+      );
     } on NetworkDisabledException {
       // 总开关在途关闭：保持 alipan_* 状态不变，静默跳过本轮。
-      return;
+      return const CloudAutoOutcome(networkDisabled: true);
     } catch (e) {
-      if (_isNetworkDisabled(e)) return;
+      if (_isNetworkDisabled(e)) {
+        return const CloudAutoOutcome(networkDisabled: true);
+      }
+      var message = wroteError;
       try {
         final s = _strings();
-        await _setCloudError(userError(e, s));
+        message = userError(e, s);
+        await _setCloudError(message);
       } catch (_) {
         // 错误落盘失败不掩盖上传失败。
       }
+      return CloudAutoOutcome(attempted: true, skipped: false, error: message);
     } finally {
       _uploading = false;
     }
@@ -433,10 +574,23 @@ class BackupService {
   /// 「立即上传」与自动上传共用本方法；失败时抛出，由调用方决定 toast。
   /// 只传 `.rstar`，绝不生成或上传 `.db` 快照，也不依赖本地备份目录与
   /// `cloud_include_bundle` 开关。
-  static Future<CloudUploadOutcome> uploadLatest({bool auto = false}) async {
+  static Future<CloudUploadOutcome> uploadLatest({
+    bool auto = false,
+    bool allowCellular = false,
+  }) async {
     // 前置门控必须在写 `alipan_last_attempt_ms` 之前，关闭态零副作用。
     await _guardCloud();
     final now = _nowMs();
+    final settings = await BackupSettingsStore.load();
+    final network = await BackupNetworkPolicy.decideWithSettings(
+      settings: settings,
+      manual: !auto,
+      allowCellular: allowCellular,
+    );
+    if (network == BackupNetworkDecision.needsWifiConfirmation ||
+        network == BackupNetworkDecision.skippedWifiOnly) {
+      throw const WifiConfirmationRequiredException();
+    }
     Directory? work;
     var attemptRecorded = false;
     var networkDisabled = false;
@@ -478,10 +632,37 @@ class BackupService {
         '.rstar',
       );
       await _guardCloud();
-      final keep = (await BackupSettingsStore.load()).retentionCount;
+      final uploadedFile = File(named.path);
+      final sha256 = shared_sha256.sha256HexOf(
+        await uploadedFile.readAsBytes(),
+      );
+      await _writeAlipanV5Meta(
+        uploaded: uploaded,
+        pkg: named,
+        sha256: sha256,
+        appVersion: appVersion,
+        identity: identity,
+        nowMs: now,
+      );
       await _guardCloud();
-      await AlipanClient.prune(keep);
+      try {
+        await RetentionEngine.sweep(
+          target: const AlipanRetentionTarget(),
+          settings: settings,
+          nowMs: now,
+        );
+      } catch (_) {
+        // 保留清理失败不推翻已成功上传；下次上传再试。
+      }
       await _guardCloud();
+      try {
+        await BackupQuickSync.recordUploaded(
+          name: uploaded.name,
+          sha256: sha256,
+        );
+      } catch (_) {
+        // 同步游标落盘失败不得覆盖已成功上传。
+      }
       await setConfig(key: kAlipanLastUploadMsKey, value: '$now');
       await setConfig(key: kAlipanLastUploadNameKey, value: uploaded.name);
       await setConfig(key: kAlipanLastErrorKey, value: '');
@@ -506,6 +687,163 @@ class BackupService {
           // 尝试时间落盘失败不覆盖本次上传/失败结果。
         }
       }
+      final createdWork = work;
+      if (createdWork != null) {
+        try {
+          await createdWork.delete(recursive: true);
+        } catch (_) {
+          // 临时目录清理失败不影响上传结果。
+        }
+      }
+    }
+  }
+
+  static Future<void> _writeAlipanV5Meta({
+    required AlipanFile uploaded,
+    required RstarBackupV5Dto pkg,
+    required String sha256,
+    required String appVersion,
+    required BackupIdentity identity,
+    required int nowMs,
+  }) async {
+    final base = uploaded.name.toLowerCase().endsWith('.rstar')
+        ? uploaded.name.substring(0, uploaded.name.length - 6)
+        : uploaded.name;
+    final target = const AlipanRetentionTarget();
+    await target.writeMinAppVersionIfAbsent(appVersion);
+    final meta = jsonEncode(<String, dynamic>{
+      'format': 'rstar-backup-meta/v1',
+      'name': uploaded.name,
+      'size': uploaded.size,
+      'sha256': sha256,
+      'created_ms': nowMs,
+      'app_version': appVersion,
+      'device_name': identity.deviceName,
+      'install_id': identity.installId,
+      'photos_mode': pkg.photosMode.name,
+      'domains': pkg.domains.map((d) => d.name).toList(growable: false),
+    });
+    await AlipanClient.writeV5MetaText(name: '$base.meta.json', content: meta);
+  }
+
+  /// WebDAV 云上传管线（B3b）：临时 v5 `external_sync` 包 → `v5/` →
+  /// `v5/meta` → 目标独立保留清理 → 快速同步游标。
+  static Future<CloudUploadOutcome> uploadLatestWebDav({
+    bool auto = false,
+    bool allowCellular = false,
+  }) async {
+    await _guardCloud();
+    final settings = await BackupSettingsStore.load();
+    final network = await BackupNetworkPolicy.decideWithSettings(
+      settings: settings,
+      manual: !auto,
+      allowCellular: allowCellular,
+    );
+    if (network == BackupNetworkDecision.needsWifiConfirmation ||
+        network == BackupNetworkDecision.skippedWifiOnly) {
+      throw const WifiConfirmationRequiredException();
+    }
+    final credentials = await const WebDavCredentialStore().load();
+    if (credentials == null) {
+      throw const WebDavException(
+        kWebDavErrCredentialUnavailable,
+        message: '未配置 WebDAV 凭据',
+      );
+    }
+    final now = _nowMs();
+    Directory? work;
+    try {
+      final password = await _resolveCloudUploadPassword();
+      final appVersion = await _resolveAppVersion();
+      final identity = await _resolveIdentity();
+      final temp = await getTemporaryDirectory();
+      final estimate = await estimateRstarBackupV5(
+        photosMode: RstarBackupPhotosMode.externalSync,
+      );
+      await ensureStorageSpace(
+        path: temp.path,
+        requiredBytes: estimate.requiredFreeBytes.toInt(),
+        freeBytes: debugStorageFreeBytes ?? PlatformChannel.storageFreeBytes,
+      );
+      final createdWork = Directory('${temp.path}/rstar-webdav-upload-$now');
+      work = createdWork;
+      await createdWork.create(recursive: true);
+      final pkg = await createRstarBackupV5(
+        dir: createdWork.path,
+        password: password,
+        nowMs: now,
+        appVersion: appVersion,
+        photosMode: RstarBackupPhotosMode.externalSync,
+        deviceName: identity.deviceName,
+        installId: identity.installId,
+      );
+      final named = await _applyRstarFileName(
+        pkg,
+        identity: identity,
+        nowMs: now,
+        auto: auto,
+      );
+      await _guardCloud();
+      final backend = WebDavBackend.fromCredentials(credentials);
+      final uploaded = await backend.uploadV5File(
+        file: File(named.path),
+        name: named.name,
+      );
+      final sha256 = shared_sha256.sha256HexOf(
+        await File(named.path).readAsBytes(),
+      );
+      final base = uploaded.name.toLowerCase().endsWith('.rstar')
+          ? uploaded.name.substring(0, uploaded.name.length - 6)
+          : uploaded.name;
+      try {
+        final meta = await backend.listV5MetaFiles();
+        if (!meta.any((f) => f.name == kBackupMinAppVersionFileName)) {
+          await backend.writeV5MetaText(
+            name: kBackupMinAppVersionFileName,
+            content: jsonEncode(<String, dynamic>{
+              'min_app_version': appVersion,
+            }),
+          );
+        }
+      } catch (_) {
+        // min-app-version 缺失不阻断已上传的快照。
+      }
+      await backend.writeV5MetaText(
+        name: '$base.meta.json',
+        content: jsonEncode(<String, dynamic>{
+          'format': 'rstar-backup-meta/v1',
+          'name': uploaded.name,
+          'size': uploaded.size,
+          'sha256': sha256,
+          'etag': uploaded.etag,
+          'created_ms': now,
+          'app_version': appVersion,
+          'device_name': identity.deviceName,
+          'install_id': identity.installId,
+          'photos_mode': named.photosMode.name,
+          'domains': named.domains.map((d) => d.name).toList(growable: false),
+        }),
+      );
+      try {
+        await RetentionEngine.sweep(
+          target: WebDavRetentionTarget(backend),
+          settings: settings,
+          nowMs: now,
+        );
+      } catch (_) {
+        // 清理失败不推翻已成功上传。
+      }
+      try {
+        await BackupQuickSync.recordUploaded(
+          name: uploaded.name,
+          etag: uploaded.etag,
+          sha256: sha256,
+        );
+      } catch (_) {
+        // 游标落盘失败不推翻上传结果。
+      }
+      return CloudUploadOutcome(rstarName: uploaded.name);
+    } finally {
       final createdWork = work;
       if (createdWork != null) {
         try {
@@ -599,24 +937,6 @@ class BackupService {
     return '$base-$sequence$extension';
   }
 
-  /// 按保留份数删除最旧的 `.rstar`；**不删加密包**（owner：手工加密包不被自动清理）。
-  ///
-  /// 旧 `.db` 不动。加密包因此可能多于 keep；清理只作用于未加密包。
-  /// TODO(backup-revamp B3b, plan §5 存量保护/保留清理): 旧文件没有 auto/manual 标记，贸然清理加密包会误删
-  /// 用户旧加密备份；留待 B3b 按备份线改造的命名与存量保护规则统一重构。
-  static Future<void> _pruneRstar(int keep) async {
-    try {
-      final list = await listRstarFiles(await backupDir());
-      final plain = list.where((f) => f.encrypted != true).toList();
-      if (plain.length <= keep) return;
-      for (final f in plain.sublist(keep)) {
-        await deleteRstarFile(f.path);
-      }
-    } catch (_) {
-      // 清理失败不影响备份本身
-    }
-  }
-
   static Future<void> _setCloudError(String message) async {
     await setConfig(key: kAlipanLastErrorKey, value: message);
   }
@@ -666,14 +986,36 @@ class BackupService {
     try {
       final interval = settings.autoBackupIntervalHours;
       final last = int.tryParse(await getConfig(key: kBackupLastMsKey)) ?? 0;
-      final now = DateTime.now().millisecondsSinceEpoch;
+      final lastAttempt =
+          int.tryParse(await getConfig(key: kBackupLastAttemptMsKey)) ?? 0;
+      final now = _nowMs();
       if (!shouldRunAutoBackup(
         nowMs: now,
         lastMs: last,
         intervalHours: interval,
+        lastAttemptMs: lastAttempt,
       )) {
         return false;
       }
+      // 先持久化尝试时间，后续失败/被杀也受 5 分钟防抖保护。
+      await setConfig(key: kBackupLastAttemptMsKey, value: '$now');
+      return await runAutoLocalBackup();
+    } catch (e) {
+      try {
+        await setConfig(
+          key: kBackupLastErrorKey,
+          value: userError(e, _strings()),
+        );
+      } catch (_) {
+        // 忽略
+      }
+      return false;
+    }
+  }
+
+  /// 本地自动备份单步（间隔/防抖由调用方检查）：无口令跳过不降明文。
+  static Future<bool> runAutoLocalBackup() async {
+    try {
       String? password;
       try {
         final status = await BackupPasswords.store.status();
@@ -711,7 +1053,7 @@ class BackupService {
           value: userError(e, _strings()),
         );
       } catch (_) {
-        // 忽略
+        // 错误落盘失败不掩盖本地备份失败。
       }
       return false;
     }

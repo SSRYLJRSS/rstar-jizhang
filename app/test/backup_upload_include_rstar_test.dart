@@ -324,6 +324,9 @@ class _FakeTransport implements AlipanTransport {
       final parent = '${body['parent_file_id']}';
       if ('${body['type']}' == 'folder') {
         folderCreates.add((name: name, parent: parent));
+        if (name == kAlipanV5FolderName && parent == 'folder') {
+          v5Exists = true;
+        }
         return _folder('id-$name', name);
       }
       if (failCreate) {
@@ -447,8 +450,17 @@ void main() {
     expect(api.estimateCalls, <RstarBackupPhotosMode>[
       RstarBackupPhotosMode.externalSync,
     ]);
-    expect(transport.created, <String>[expectedName]);
-    expect(transport.fileCreates.single.parent, 'v5-folder');
+    expect(
+      transport.created.where((n) => n.endsWith('.rstar')).toList(),
+      <String>[expectedName],
+    );
+    expect(
+      transport.fileCreates
+          .where((c) => c.name.endsWith('.rstar'))
+          .single
+          .parent,
+      'v5-folder',
+    );
     expect(transport.created.where((n) => n.endsWith('.db')), isEmpty);
     expect(leftoverUploadDirs(), isEmpty);
     expect(configs[kAlipanLastUploadNameKey], expectedName);
@@ -500,8 +512,17 @@ void main() {
     expect(api.estimateCalls, <RstarBackupPhotosMode>[
       RstarBackupPhotosMode.externalSync,
     ]);
-    expect(transport.created, <String>[expectedName]);
-    expect(transport.fileCreates.single.parent, 'v5-folder');
+    expect(
+      transport.created.where((n) => n.endsWith('.rstar')).toList(),
+      <String>[expectedName],
+    );
+    expect(
+      transport.fileCreates
+          .where((c) => c.name.endsWith('.rstar'))
+          .single
+          .parent,
+      'v5-folder',
+    );
     expect(leftoverUploadDirs(), isEmpty);
   });
 
@@ -568,7 +589,10 @@ void main() {
     expect(outcome.rstarName, expectedName);
     expect(api.rstarCalls, hasLength(1));
     expect(api.rstarCalls.single.dir, isNot(startsWith(backupDir.path)));
-    expect(transport.created, <String>[expectedName]);
+    expect(
+      transport.created.where((n) => n.endsWith('.rstar')).toList(),
+      <String>[expectedName],
+    );
     expect(transport.created, isNot(contains(localName)));
     expect(File('${backupDir.path}/$localName').existsSync(), isTrue);
   });
@@ -580,10 +604,18 @@ void main() {
     final expectedName = _uploadNameFor(api);
 
     expect(outcome.rstarName, expectedName);
-    expect(transport.folderCreates, hasLength(1));
-    expect(transport.folderCreates.single.name, kAlipanV5FolderName);
-    expect(transport.folderCreates.single.parent, 'folder');
-    expect(transport.fileCreates.single.parent, 'id-$kAlipanV5FolderName');
+    final v5Folders = transport.folderCreates
+        .where((c) => c.name == kAlipanV5FolderName)
+        .toList();
+    expect(v5Folders, hasLength(1));
+    expect(v5Folders.single.parent, 'folder');
+    expect(
+      transport.fileCreates
+          .where((c) => c.name.endsWith('.rstar'))
+          .single
+          .parent,
+      'id-$kAlipanV5FolderName',
+    );
   });
 
   test('上传失败：不写成功时间/文件名，临时目录仍清理', () async {

@@ -154,6 +154,26 @@ void main() {
       ),
       isTrue,
     );
+    // 时钟回拨（上次尝试时间在“未来”）：防抖保守跳过，不因负差值误判可跑。
+    expect(isAutoBackupDebounced(nowMs: now, lastAttemptMs: now + 1), isTrue);
+    expect(
+      shouldRunAutoBackup(
+        nowMs: now,
+        lastMs: 0,
+        intervalHours: 24,
+        lastAttemptMs: now + 10 * 60 * 1000,
+      ),
+      isFalse,
+    );
+    // 上次成功时间在未来（跨设备/时钟回拨）：同样保守跳过。
+    expect(
+      shouldRunAutoBackup(
+        nowMs: now,
+        lastMs: now + 10 * 60 * 1000,
+        intervalHours: 24,
+      ),
+      isFalse,
+    );
   });
 
   test('backup_domains 解析/编码：规范序、去重、空回落四域', () {

@@ -3,8 +3,9 @@
 // 把 WebDAV 协议客户端映射到应用统一的备份目录语义：
 //   <应用根>/                   旧根目录（只读兼容）
 //   <应用根>/v5/               新版 .rstar
+//   <应用根>/v5/meta/          v5 meta/lock/min-app-version
 //   <应用根>/photos/           共享照片与 manifest
-//   <应用根>/meta/             <base>.meta.json
+//   <应用根>/meta/             旧 .db meta（只读兼容）
 //
 // 同时实现 `PhotoCloud` 与 `CloudRestoreSource`（由 [BackupRemoteBackend]
 // 汇总），后续照片同步/配对恢复可直接注入本后端，不再复制调度逻辑。
@@ -113,6 +114,7 @@ class WebDavBackend implements BackupRemoteBackend {
         name: result.name,
         size: result.size,
         createdAt: '',
+        etag: result.etag,
       );
     } catch (e) {
       throw _mapCloudError(e, conflictName: name);
@@ -139,6 +141,7 @@ class WebDavBackend implements BackupRemoteBackend {
         name: result.name,
         size: result.size,
         createdAt: '',
+        etag: result.etag,
       );
     } catch (e) {
       throw _mapCloudError(e, conflictName: name);
@@ -333,9 +336,96 @@ class WebDavBackend implements BackupRemoteBackend {
         name: result.name,
         size: result.size,
         createdAt: '',
+        etag: result.etag,
       );
     } catch (e) {
       throw _mapCloudError(e, conflictName: name);
+    }
+  }
+
+  @override
+  Future<String> ensureV5MetaFolder() async {
+    const folder = '$kBackupV5FolderName/$kBackupMetaFolderName';
+    try {
+      await client.ensureDirectory(folder);
+      return folder;
+    } catch (e) {
+      throw _mapCloudError(e);
+    }
+  }
+
+  @override
+  Future<CloudFile> writeV5MetaText({
+    required String name,
+    required String content,
+  }) async {
+    final safe = _safeName(name);
+    final folder = await ensureV5MetaFolder();
+    final target = '$folder/$safe';
+    try {
+      final existing = await _statCloudFile(target);
+      if (existing != null && !existing.$2.isDirectory) {
+        await client.delete(target);
+      }
+      final result = await client.writeText(
+        target,
+        content,
+        autoSequenceOnConflict: false,
+      );
+      return CloudFile(
+        fileId: result.relativePath,
+        name: result.name,
+        size: result.size,
+        createdAt: '',
+        etag: result.etag,
+      );
+    } catch (e) {
+      throw _mapCloudError(e, conflictName: safe);
+    }
+  }
+
+  @override
+  Future<String?> readV5MetaText(String name) async {
+    final safe = _safeName(name);
+    const folder = '$kBackupV5FolderName/$kBackupMetaFolderName';
+    try {
+      final file = await _findInFolder(folder, safe);
+      if (file == null) return null;
+      return await readCloudText(file);
+    } on CloudNotFound {
+      return null;
+    } catch (e) {
+      throw _mapCloudError(e);
+    }
+  }
+
+  @override
+  Future<List<CloudFile>> listV5MetaFiles() async {
+    const folder = '$kBackupV5FolderName/$kBackupMetaFolderName';
+    try {
+      final resources = await client.listDirectory(folder);
+      return <CloudFile>[
+        for (final resource in resources)
+          if (!resource.isDirectory && _isDirectChild(folder, resource.path))
+            _cloudFile(resource),
+      ];
+    } on CloudNotFound {
+      return const <CloudFile>[];
+    } catch (e) {
+      throw _mapCloudError(e);
+    }
+  }
+
+  @override
+  Future<void> deleteV5MetaFile(String name) async {
+    final safe = _safeName(name);
+    const folder = '$kBackupV5FolderName/$kBackupMetaFolderName';
+    try {
+      await client.delete('$folder/$safe');
+    } catch (e) {
+      final mapped = _mapCloudError(e, notFoundName: safe);
+      if (mapped is CloudNotFound) return;
+      throw mapped;
     }
   }
 
@@ -383,6 +473,7 @@ class WebDavBackend implements BackupRemoteBackend {
     createdAt: resource.createdAt.isNotEmpty
         ? resource.createdAt
         : resource.lastModified,
+    etag: resource.etag,
   );
 
   Future<CloudFile?> _findInFolder(String folderId, String name) async {

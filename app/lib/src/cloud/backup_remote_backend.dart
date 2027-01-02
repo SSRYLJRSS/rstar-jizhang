@@ -114,4 +114,22 @@ abstract class BackupRemoteBackend implements PhotoCloud, CloudRestoreSource {
 
   /// 上传新 `.rstar` 备份到 `v5/`；同名冲突的语义由后端现有约定决定。
   Future<CloudFile> uploadV5File({required File file, required String name});
+
+  /// 确保 `v5/meta/` 存在并返回其位置引用。
+  Future<String> ensureV5MetaFolder();
+
+  /// 写入 `v5/meta/<name>`（存在则覆盖为 [content]）。
+  Future<CloudFile> writeV5MetaText({
+    required String name,
+    required String content,
+  });
+
+  /// 读取 `v5/meta/<name>`；不存在返回 null。
+  Future<String?> readV5MetaText(String name);
+
+  /// 列出 `v5/meta/` 下的文件（不进备份列表/不计份数）。
+  Future<List<CloudFile>> listV5MetaFiles();
+
+  /// 删除 `v5/meta/<name>`；不存在按成功处理。
+  Future<void> deleteV5MetaFile(String name);
 }
